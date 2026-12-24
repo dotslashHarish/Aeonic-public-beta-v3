@@ -293,7 +293,7 @@ struct Toast: View {
                 .padding(.bottom, 90)
                 .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.85)))
                 .task(id: m) {
-                    try? await Task.sleep(for: .seconds(4))
+                    try? await Task.sleep(for: .seconds(max(4, Double(m.count) / 12)))       // long ones need more time to read
                     if model.message == m { withAnimation { model.message = nil } }
                 }
         }

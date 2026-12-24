@@ -234,7 +234,9 @@ extension LocalEngine {
             let mine = e.shares[me] ?? 0
             if payer == me, mine < e.total, let sid = old?.splitId, let i = data.splits?.firstIndex(where: { $0.id == sid }) {
                 e.splitId = sid             // your own payment: only the parts change
-                data.splits![i].owed = r2(data.splits![i].total - mine); data.splits![i].people = max(2, s.count)
+                // A friend typed another total and parts that don't fit what you really paid: it stays as it was.
+                if let old, e.weights == nil, r2(mine + data.splits![i].total - e.total) < 0 { e.total = old.total; e.shares = old.shares; e.weights = old.weights }
+                data.splits![i].owed = r2(data.splits![i].total - (e.shares[me] ?? 0)); data.splits![i].people = max(2, e.shares.count)
             } else if let sid = old?.splitId { dropSplit(sid) }
             if payer != me && mine > 0 {    // your part of it is your spending
                 let tx = old?.txId ?? "friend:" + UUID().uuidString.lowercased()

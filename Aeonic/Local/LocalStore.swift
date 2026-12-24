@@ -135,15 +135,18 @@ final class LocalStore: @unchecked Sendable {
 
     func load() -> LocalData {
         lock.withLock { unread = false }
+        var damaged = false
         if exists {
             guard let bytes = try? Data(contentsOf: url) else { lock.withLock { unread = true }; return LocalData() }
             if let v = try? JSONDecoder().decode(LocalData.self, from: bytes) { return v }
             // Damaged. Put it aside, never throw it away.
             let aside = url.deletingLastPathComponent().appendingPathComponent("unreadable-\(Int(Date().timeIntervalSince1970)).json")
             guard (try? FileManager.default.moveItem(at: url, to: aside)) != nil else { lock.withLock { unread = true }; return LocalData() }
+            damaged = true
         }
         for c in copies { if let v = Self.read(c) { return bringBack(v, "Your data file was damaged. Aeonic went back to the copy of \(Day.said(String(c.deletingPathExtension().lastPathComponent))).") } }
         if let v = kept?.load() { return bringBack(v, "Welcome back. Your \(v.transactions.count) transactions were still on this iPhone.") }
+        if damaged { lock.withLock { note = "Aeonic couldn't read its data file. It's still on this iPhone, under another name. Restore a backup if you have one." } }
         return LocalData()
     }
 

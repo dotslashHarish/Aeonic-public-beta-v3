@@ -149,7 +149,7 @@ struct CashView: View {
         // Cash you gave or got to settle up in a group moves your wallet too.
         let groups: [GroupInfo] = (try? await model.api.get("api/groups")) ?? []
         let settled = groups.flatMap { g in
-            g.payments.filter { $0.cash && $0.date.hasPrefix(Self.thisMonth) }.map { p in
+            g.payments.filter { $0.cash && ($0.from == g.me || $0.to == g.me) && $0.date.hasPrefix(Self.thisMonth) }.map { p in
                 Transaction(id: p.id, date: p.date, amount: p.to == g.me ? p.amount : -p.amount, rawName: "", merchant: p.to == g.me ? "\(g.name(p.from)) paid you" : "You paid \(g.name(p.to))",
                             source: "group", pending: 0, category: "friends", splitGroup: g.name)
             }

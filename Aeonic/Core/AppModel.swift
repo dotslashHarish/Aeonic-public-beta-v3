@@ -188,6 +188,7 @@ final class AppModel: ObservableObject {
         engine.store.erase()
         Keychain.set(nil, for: EB.keyItem)
         AIProvider.forgetAll()
+        CloudBackup.shared.forget()
         await GoogleDrive.shared.signOut()
         try? await engine.replaceAll(LocalData())
         engine.store.erase()

@@ -515,7 +515,10 @@ struct SecurityAlertsSettings: View {
     var body: some View {
         Section {
             Toggle("Lock with Face ID", isOn: $faceID)
-            if faceID { Button(hasPasscode ? "Change passcode" : "Create passcode") { editPasscode = true } }
+            if faceID {
+                Button(hasPasscode ? "Change passcode" : "Create passcode") { editPasscode = true }
+                    .sheet(isPresented: $editPasscode, onDismiss: { hasPasscode = AppPasscode.isSet }) { PasscodeSheet() }
+            }
             Toggle("Alert for new purchases", isOn: $purchases)
             Toggle("Budget warnings (80% and 100%)", isOn: $budgetWarn)
             Toggle("Monthly recap on the 1st", isOn: $recapReminder)
@@ -523,7 +526,6 @@ struct SecurityAlertsSettings: View {
         } header: { Text("Security and alerts") } footer: {
             Text("The lock also hides your numbers in the app switcher. Your passcode works when Face ID doesn't recognise you. Purchase alerts arrive whenever Aeonic syncs with your bank.")
         }
-        .sheet(isPresented: $editPasscode, onDismiss: { hasPasscode = AppPasscode.isSet }) { PasscodeSheet() }
     }
 }
 #endif

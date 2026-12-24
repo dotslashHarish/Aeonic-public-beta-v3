@@ -28,6 +28,20 @@ struct GoogleAccountSection: View {
                 .disabled(sync.busy)
             } else {
                 LabeledContent("Signed in as", value: sync.email ?? "")
+                    .sheet(isPresented: $askPassword) {
+                        SyncPasswordSheet(existing: cloudCopy) {
+                            guard cloudCopy else { Task { await sync.save(engine: model.engine) }; return }
+                            Task { if let r = try? await sync.download() { restore = r; confirmRestore = true } }
+                        }
+                    }
+                    .confirmationDialog("Replace what's on this iPhone with your saved data?", isPresented: $confirmRestore, titleVisibility: .visible) {
+                        Button("Replace with saved data", role: .destructive) { if let r = restore { Task { await model.restore(r.0) } } }
+                        Button("Keep this iPhone's data") { Task { await sync.save(engine: model.engine) } }
+                    } message: {
+                        if let r = restore {
+                            Text("Your Google account has \(r.0.transactions.count) transactions\(r.1.map { ", saved \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). If you keep this iPhone's data instead, it replaces the saved copy.")
+                        }
+                    }
                 if !sync.hasPassword {
                     Button { Task { cloudCopy = (try? await sync.fetch()) != nil; askPassword = true } } label: {
                         Label("Choose your sync password", systemImage: "key.fill")
@@ -42,29 +56,15 @@ struct GoogleAccountSection: View {
                     }
                 }
                 Button("Sign out", role: .destructive) { confirmSignOut = true }
+                    .confirmationDialog("Sign out of Google?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+                        Button("Sign out", role: .destructive) { sync.signOut() }
+                    } message: { Text("Your data stays on this iPhone and in your Google account. Aeonic stops saving new changes there.") }
             }
         } header: { Text("Google account") } footer: {
             Text(sync.error ?? (sync.signedIn
                 ? "Aeonic saves an encrypted copy every time you leave the app. Sign in on another iPhone with the same Google account and sync password to get it back."
                 : "Sign in to keep an encrypted copy of your data in your own Firebase project, and get it back on any iPhone."))
         }
-        .sheet(isPresented: $askPassword) {
-            SyncPasswordSheet(existing: cloudCopy) {
-                guard cloudCopy else { Task { await sync.save(engine: model.engine) }; return }
-                Task { if let r = try? await sync.download() { restore = r; confirmRestore = true } }
-            }
-        }
-        .confirmationDialog("Replace what's on this iPhone with your saved data?", isPresented: $confirmRestore, titleVisibility: .visible) {
-            Button("Replace with saved data", role: .destructive) { if let r = restore { Task { await model.restore(r.0) } } }
-            Button("Keep this iPhone's data") { Task { await sync.save(engine: model.engine) } }
-        } message: {
-            if let r = restore {
-                Text("Your Google account has \(r.0.transactions.count) transactions\(r.1.map { ", saved \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). If you keep this iPhone's data instead, it replaces the saved copy.")
-            }
-        }
-        .confirmationDialog("Sign out of Google?", isPresented: $confirmSignOut, titleVisibility: .visible) {
-            Button("Sign out", role: .destructive) { sync.signOut() }
-        } message: { Text("Your data stays on this iPhone and in your Google account. Aeonic stops saving new changes there.") }
     }
 }
 

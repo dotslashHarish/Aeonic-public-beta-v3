@@ -78,8 +78,21 @@ final class CloudBackup: ObservableObject {
         do {
             UserDefaults.standard.set(try url.bookmarkData(), forKey: bookmarkKey)
             folderName = Self.name(url)
+            guard Self.setAside(url.appendingPathComponent(Self.fileName)) else {
+                stop(); error = "There's already a backup in that folder, and it couldn't be renamed. Choose another folder."; return
+            }
             await backUp(engine: engine)
         } catch { self.error = "Aeonic can't use that folder. Choose one in iCloud Drive." }
+    }
+
+    /// The folder already has a backup, maybe from another iPhone: it gets a name of its own instead of being written over.
+    private static func setAside(_ file: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return true }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let saved = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? Date()
+        let older = file.deletingLastPathComponent().appendingPathComponent("Aeonic backup \(f.string(from: saved)).json")
+        NSFileCoordinator().coordinate(writingItemAt: file, options: .forMoving, error: nil) { try? FileManager.default.moveItem(at: $0, to: older) }
+        return !FileManager.default.fileExists(atPath: file.path)
     }
 
     func stop() {
@@ -87,9 +100,18 @@ final class CloudBackup: ObservableObject {
         folderName = nil
     }
 
+    /// "Erase everything": this iPhone forgets the folder and the password. The backup itself stays where it is.
+    func forget() {
+        stop()
+        for k in ["backup.key", "backup.salt"] { Keychain.set(nil, for: k) }
+        for k in ["backup.salt", "lastCloudBackup"] { UserDefaults.standard.removeObject(forKey: k) }
+        hasPassword = false; lastBackup = nil; error = nil
+    }
+
     /// Writes the latest copy. Called when you leave the app and after a bank sync.
     func backUp(engine: LocalEngine?) async {
         guard let engine, let folder = resolve() else { return }
+        guard await engine.worthBackingUp else { return }
         guard hasPassword else { error = "Backups are paused: choose a backup password first."; return }
         guard let data = await sealed(engine) else { return }
         let scoped = folder.startAccessingSecurityScopedResource()
@@ -137,84 +159,107 @@ final class CloudBackup: ObservableObject {
     }
 }
 
+/// What the backup rows in Settings have open. The sheets hang on the whole page (`backupSheets`), not on the rows: put on
+/// a section, iOS gives every row its own, and they get in each other's way.
+@MainActor final class BackupFlow: ObservableObject {
+    @Published var choosingFolder = false
+    @Published var choosingFile = false
+    @Published var pending: (LocalData, Date?)?
+    @Published var confirm = false
+    @Published var askNewPassword = false       // then pick the folder, if that's what you were doing
+    @Published var folderAfterPassword = false
+    @Published var sealed: (salt: Data, box: Data, date: Date?)?
+}
+
 /// Settings section: where the backup goes, when it last happened, and restoring.
 struct CloudBackupSection: View {
     @EnvironmentObject var model: AppModel
+    @ObservedObject var flow: BackupFlow
     let export: () -> Void          // a copy you keep somewhere yourself
     @ObservedObject private var backup = CloudBackup.shared
-    @State private var choosingFolder = false
-    @State private var choosingFile = false
-    @State private var pending: (LocalData, Date?)?
-    @State private var confirm = false
-    @State private var askNewPassword = false       // then pick the folder, if that's what you were doing
-    @State private var folderAfterPassword = false
-    @State private var sealed: (salt: Data, box: Data, date: Date?)?
 
     var body: some View {
         Section {
             if let folder = backup.folderName {
                 if !backup.hasPassword {
-                    Button { folderAfterPassword = false; askNewPassword = true } label: {
+                    Button { flow.folderAfterPassword = false; flow.askNewPassword = true } label: {
                         Label("Choose a backup password", systemImage: "exclamationmark.lock.fill").foregroundStyle(Theme.warn)
                     }
                 }
                 LabeledContent("Saving to", value: folder)
                 LabeledContent("Last backup", value: backup.lastBackup.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet")
                 Button("Back up now") { Task { await backup.backUp(engine: model.engine); model.message = backup.error ?? "Backed up" } }
-                Button("Change folder") { choosingFolder = true }
-                if backup.hasPassword { Button("Change backup password") { folderAfterPassword = false; askNewPassword = true } }
+                Button("Change folder") { flow.choosingFolder = true }
+                if backup.hasPassword { Button("Change backup password") { flow.folderAfterPassword = false; flow.askNewPassword = true } }
                 Button("Stop backing up", role: .destructive) { backup.stop() }
             } else {
                 Button {
-                    if backup.hasPassword { choosingFolder = true } else { folderAfterPassword = true; askNewPassword = true }
+                    if backup.hasPassword { flow.choosingFolder = true } else { flow.folderAfterPassword = true; flow.askNewPassword = true }
                 } label: { Label("Back up to iCloud Drive", systemImage: "icloud.and.arrow.up") }
             }
             NavigationLink { GoogleDriveView() } label: { Label("Back up to Google Drive", systemImage: "externaldrive.badge.icloud") }
-            Button { choosingFile = true } label: { Label("Restore from a backup", systemImage: "icloud.and.arrow.down") }
+            Button { flow.choosingFile = true } label: { Label("Restore from a backup", systemImage: "icloud.and.arrow.down") }
             Button(action: export) { Label("Export a backup", systemImage: "square.and.arrow.up") }
         } header: { Text("Backup") } footer: {
             Text(backup.error ?? "Choose a folder in iCloud Drive and Aeonic saves an encrypted copy there every time you leave the app. On a new iPhone, restore it here with your backup password. Your bank access key isn't in the backup: set up bank access again after restoring.")
         }
-        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { r in
-            if case .success(let url) = r { Task { await backup.choose(url, engine: model.engine); model.message = backup.error ?? "Aeonic backs up to \(CloudBackup.name(url)) now" } }
+    }
+}
+
+struct BackupSheets: ViewModifier {
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var flow: BackupFlow
+    @ObservedObject private var backup = CloudBackup.shared
+
+    func body(content: Content) -> some View {
+        content
+        // One view can open only one kind of file picker.
+        .background {
+            Color.clear
+            .fileImporter(isPresented: $flow.choosingFolder, allowedContentTypes: [.folder]) { r in
+                if case .success(let url) = r { Task { await backup.choose(url, engine: model.engine); model.message = backup.error ?? "Aeonic backs up to \(CloudBackup.name(url)) now" } }
+            }
         }
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { r in
-            guard case .success(let url) = r else { return }
-            pending = nil
-            do {
-                switch try CloudBackup.read(url) {
-                case (.plain(let d), let date): pending = (d, date); confirm = true
-                case (.sealed(let salt, let box), let date):
-                    // Wait for the file picker to finish closing before the password sheet opens.
-                    Task { try? await Task.sleep(for: .milliseconds(700)); sealed = (salt, box, date) }
-                }
-            } catch { model.message = error.localizedDescription }
+        .background {
+            Color.clear
+            .fileImporter(isPresented: $flow.choosingFile, allowedContentTypes: [.json]) { r in
+                guard case .success(let url) = r else { return }
+                flow.pending = nil
+                do {
+                    switch try CloudBackup.read(url) {
+                    case (.plain(let d), let date): flow.pending = (d, date); flow.confirm = true
+                    case (.sealed(let salt, let box), let date):
+                        // Wait for the file picker to finish closing before the password sheet opens.
+                        Task { try? await Task.sleep(for: .milliseconds(700)); flow.sealed = (salt, box, date) }
+                    }
+                } catch { model.message = error.localizedDescription }
+            }
         }
         // The next step opens only once the password sheet has fully closed (iOS shows one at a time).
-        .sheet(isPresented: $askNewPassword, onDismiss: {
+        .sheet(isPresented: $flow.askNewPassword, onDismiss: {
             guard backup.hasPassword else { return }
-            if folderAfterPassword { folderAfterPassword = false; choosingFolder = true }
+            if flow.folderAfterPassword { flow.folderAfterPassword = false; flow.choosingFolder = true }
         }) {
             BackupPasswordSheet(existing: false) { pw in
                 try backup.setPassword(pw)
-                if !folderAfterPassword { await backup.backUp(engine: model.engine) }
+                if !flow.folderAfterPassword { await backup.backUp(engine: model.engine) }
             }
         }
-        .sheet(isPresented: Binding(get: { sealed != nil }, set: { if !$0 { sealed = nil } }), onDismiss: {
-            if pending != nil { confirm = true }
+        .sheet(isPresented: Binding(get: { flow.sealed != nil }, set: { if !$0 { flow.sealed = nil } }), onDismiss: {
+            if flow.pending != nil { flow.confirm = true }
         }) {
             BackupPasswordSheet(existing: true) { pw in
-                guard let s = sealed else { return }
-                pending = (try CloudBackup.open(salt: s.salt, box: s.box, password: pw), s.date)
+                guard let s = flow.sealed else { return }
+                flow.pending = (try CloudBackup.open(salt: s.salt, box: s.box, password: pw), s.date)
             }
         }
-        .confirmationDialog("Replace everything on this iPhone with this backup?", isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog("Replace everything on this iPhone with this backup?", isPresented: $flow.confirm, titleVisibility: .visible) {
             Button("Replace with backup", role: .destructive) {
-                guard let p = pending else { return }
+                guard let p = flow.pending else { return }
                 Task { await model.restore(p.0) }
             }
         } message: {
-            if let p = pending {
+            if let p = flow.pending {
                 Text("The backup has \(p.0.transactions.count) transactions\(p.1.map { ", saved \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""). What's on this iPhone now is replaced and can't be brought back.")
             }
         }

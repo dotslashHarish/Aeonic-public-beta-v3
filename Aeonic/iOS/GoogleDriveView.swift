@@ -78,7 +78,7 @@ final class GoogleDrive: NSObject, ObservableObject, ASWebAuthenticationPresenta
 
     /// Called when you leave the app and after a bank sync, like the iCloud Drive backup.
     func save(engine: LocalEngine?) async {
-        guard signedIn, on, !busy, let engine else { return }
+        guard signedIn, on, !busy, let engine, await engine.worthBackingUp else { return }
         guard let data = await CloudBackup.shared.sealed(engine) else { error = "Backups are paused: choose a backup password first."; return }
         busy = true; defer { busy = false }
         do {

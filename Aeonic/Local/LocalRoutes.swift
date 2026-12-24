@@ -258,6 +258,9 @@ extension LocalEngine {
         return out
     }
 
+    /// An empty Aeonic never replaces a backup that has something in it.
+    var worthBackingUp: Bool { !store.needsReload && !(data.transactions.isEmpty && (data.groups ?? []).isEmpty) }
+
     /// Everything on this phone as one file, for your own backup (Settings → Export backup).
     func exportBackup() throws -> Data {
         let enc = JSONEncoder()

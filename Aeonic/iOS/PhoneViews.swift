@@ -82,6 +82,7 @@ struct PhoneSettingsView: View {
     @State private var importingCSV = false
     @State private var backupURL: URL?
     @State private var confirmErase = false
+    @StateObject private var backup = BackupFlow()
     @State private var drawn = Palette.current.palette.id
     @State private var redraw = 0       // a new scheme: draw this page again once you're back on it
     @AppStorage(Palette.key, store: Palette.store) private var palette = ""
@@ -133,7 +134,7 @@ struct PhoneSettingsView: View {
             } header: { Text("Bank") } footer: {
                 Text("Aeonic syncs when you open it and when iOS gives it background time, at most every 6 hours. Banks allow only a few automatic updates a day. Instant store names show the store the moment you pay with Apple Pay.")
             }
-            CloudBackupSection { Task { backupURL = await model.backupFile() } }
+            CloudBackupSection(flow: backup) { Task { backupURL = await model.backupFile() } }
             // Sync through your own Google project isn't offered any more. If you're signed in, your copy there stays within reach.
             if google.signedIn { GoogleAccountSection() }
             Section {
@@ -151,6 +152,7 @@ struct PhoneSettingsView: View {
             if case .success(let url) = r { Task { await model.importCSV(from: url) } }
         }
         .sheet(item: $backupURL) { url in ShareSheet(items: [url]) }
+        .modifier(BackupSheets(flow: backup))
         .confirmationDialog("Erase all of Aeonic's data on this iPhone?", isPresented: $confirmErase, titleVisibility: .visible) {
             Button("Erase everything", role: .destructive) { Task { await model.eraseEverything() } }
         } message: {
