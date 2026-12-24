@@ -17,9 +17,19 @@ No bank in Europe, or just looking around? On the first screen choose **Import a
   and Aeonic never picks one for you.
 - **Animations:** always, once or never, in Settings.
 
+## New in 3.1
+- **Groups show both sides:** split a payment and it shows up for your friends, and theirs for you. The first time you split in a
+  group that isn't shared yet, Aeonic offers to send the link, and a group says who can't see it.
+- **Dictation:** a microphone on the typing fields. Speech becomes text on your iPhone.
+- **Your data is safer:** copies of the last 7 days, and a copy that stays on your iPhone if you delete the app and comes back when
+  you install it again. Turn that off in **Settings → Storage and offload**.
+- **Google Drive backup:** encrypted with your own password, in your own Google Drive.
+- **CSV import** reads more bank files and skips payments your bank connection already brought in.
+- Clearer names, categories and month comparisons, and a shorter Settings page.
+
 ## Share a group with friends
 1. In **Groups**, make a group and open it. Tap **Invite friends**, then **Make the link**, and send it.
-2. Friends with Aeonic open the link and tap **I have Aeonic**, or go to **Groups → Join with a link**. Friends without it can use the
+2. Friends with Aeonic open the link and choose to open it in Aeonic, or go to **Groups → Join with a link**. Friends without it can use the
    web page: no app, no account.
 3. Tap any payment in **Transactions**, then **Split with friends**, and choose the group. Everyone sees the store, category, date,
    amount and their part. It arrives by itself, and their part counts as their own spending.
@@ -39,11 +49,12 @@ You need a Mac with Xcode, and an iPhone (or the Simulator) with iOS 26 or later
 
 **Updating from an earlier beta?** Keep the same `APP_ID` and Team, and your data stays.
 
-Optional Google backup: Settings → **Set up Google sign-in** lists the steps.
+Optional Google Drive backup: Settings → **Back up to Google Drive** lists the steps.
 
 ## Your privacy
 - Your bank key is kept in the iPhone's Keychain. Your payments are kept in the app, on your iPhone.
-- Your bank data never goes to a server of ours. Aeonic talks to Enable Banking, and to an online AI or your own Google project
+- A copy of your data stays in the Keychain if you delete Aeonic. To remove it too, use **Erase everything** in Settings first.
+- Your bank data never goes to a server of ours. Aeonic talks to Enable Banking, and to an online AI or your own Google account
   only if you set that up yourself.
 - Groups you share go through a small server, encrypted on your iPhone first. Only the link opens them, so the server can't read
   names, bills or amounts. Groups you don't share stay on your iPhone.

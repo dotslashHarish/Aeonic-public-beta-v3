@@ -64,7 +64,7 @@ struct AeonicApp: App {
                 AppRouter.shared.iconMessage = false
                 AppRouter.shared.justUnlocked = false
                 model.wentAway()
-                Task { try? await model.shielded { await CloudBackup.shared.backUp(engine: model.engine); await GoogleSync.shared.save(engine: model.engine) } }   // a fresh copy whenever you leave
+                Task { try? await model.shielded { await model.engine?.keepCopy(); await CloudBackup.shared.backUp(engine: model.engine); await GoogleDrive.shared.save(engine: model.engine); await GoogleSync.shared.save(engine: model.engine) } }   // a fresh copy whenever you leave
                 BackgroundSync.schedule()
                 if Prefs.on(Prefs.faceID) { AppRouter.shared.locked = true; FaceGate.shared.reset() }  // locks again whenever you leave the app
             default: break
@@ -228,11 +228,13 @@ struct RootView: View {
                         if p == .active, splash, router.locked, Prefs.on(Prefs.faceID), FaceGate.shared.state == .idle { FaceGate.shared.ask() }
                     }
                     .onAppear { SystemTint.apply() }
+                    .task { Dictation.shared.names = { ((try? await model.api.get("api/store_names")) as [StoreName]? ?? []).map(\.name) } }
                     .task { try? await Task.sleep(for: .seconds(0.08)); built = true }
             }
             }
             // The lock sits in its own window, so it also covers open sheets and the recap.
             .task(id: "\(uncovered) \(splash) \(router.locked)") { await lookAgain() }
+            .task(id: scenePhase == .active) { if scenePhase == .active { await GroupSync.shared.run(model) } }      // what friends add shows up while you're here
             .onChange(of: shield, initial: true) { _, s in Shield.shared.show(s) }
             .animation(Motion.spring, value: router.locked)
             // Nothing opens over the launch screen: by the time it ends, the lock is up.

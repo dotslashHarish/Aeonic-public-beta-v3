@@ -36,12 +36,16 @@ struct Trends: Equatable {
     }
     /// The last complete month, which is what gets compared unless you pick one.
     var latest: Int? { full.lastIndex(of: true) }
-    /// How much more or less than in the other complete months. Nil when there's nothing fair to compare with.
-    func difference(_ cats: [String], in i: Int) -> Double? {
-        let others = full.indices.filter { full[$0] && $0 != i }
-        guard full.indices.contains(i), full[i], !others.isEmpty else { return nil }
+    /// The complete month before this one, or the one after it for the first month there is.
+    func other(_ i: Int) -> Int? {
+        guard full.indices.contains(i), full[i] else { return nil }
+        return full[..<i].lastIndex(of: true) ?? full[(i + 1)...].firstIndex(of: true)
+    }
+    /// How much more or less than in that other month. Nil when there's nothing fair to compare with.
+    func difference(_ cats: [String], in i: Int) -> (amount: Double, than: Int)? {
+        guard let o = other(i) else { return nil }
         let a = amounts(cats)
-        return r2(a[i] - others.reduce(0) { $0 + a[$1] } / Double(others.count))
+        return (r2(a[i] - a[o]), o)
     }
 }
 

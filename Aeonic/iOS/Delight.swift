@@ -138,7 +138,24 @@ struct RingArc: Shape {
 struct BudgetRings: View {
     struct Ring: Identifiable { let id: String; let used: Double; let budget: Double; let color: Color
         var fraction: Double { budget > 0 ? used / budget : (used > 0 ? 1 : 0) }
-        var tint: Color { used > budget ? Theme.bad : color }
+        var over: Bool { used > budget + 0.004 }
+        var tint: Color { over ? Theme.bad : color }
+        var percent: String? { budget > 0 ? "\(Int((used / budget * 100).rounded()))%" : nil }        // nothing to compare with without a budget
+        var spoken: String { (percent.map { "\(id): \($0) of budget used" } ?? "\(id): no budget set") + (over ? ", over budget" : "") }
+    }
+    /// "Needs 78%", with a small warning sign once it's over: the colour isn't the only thing that says so.
+    struct Legend: View {
+        let ring: Ring
+        var body: some View {
+            HStack(spacing: 5) {
+                Circle().fill(ring.tint).frame(width: 9, height: 9)
+                Text(ring.id).foregroundStyle(.secondary)
+                if let p = ring.percent { Text(p).monospacedDigit().foregroundStyle(ring.over ? Theme.bad : .primary) }
+                if ring.over { Image(systemName: "exclamationmark.triangle.fill").imageScale(.small).foregroundStyle(Theme.bad) }
+            }
+            .font(.caption.weight(.medium)).lineLimit(1).fixedSize()
+            .accessibilityElement(children: .ignore).accessibilityLabel(ring.spoken)
+        }
     }
     let rings: [Ring]
     var size: CGFloat = 104
@@ -152,12 +169,14 @@ struct BudgetRings: View {
                 Circle().inset(by: inset).stroke(r.tint.opacity(0.18), lineWidth: width)
                 RingArc(fraction: r.fraction * shown, inset: inset)
                     .stroke(r.tint, style: StrokeStyle(lineWidth: width, lineCap: .round))
+                // Over budget the ring is full either way, so it gets a mark at the top.
+                if r.over { Image(systemName: "exclamationmark").font(.system(size: width * 0.68, weight: .black)).foregroundStyle(Theme.card).offset(y: inset - size / 2) }
             }
         }
         .frame(width: size, height: size)
         .onReveal { withReveal(.spring(response: 0.75, dampingFraction: 0.72).delay(0.1)) { shown = 1 } } reset: { shown = 0 }
         .accessibilityElement()
-        .accessibilityLabel(rings.map { "\($0.id): \(Int(($0.fraction * 100).rounded())) percent of budget used" }.joined(separator: ", "))
+        .accessibilityLabel(rings.map(\.spoken).joined(separator: ", "))
     }
 }
 

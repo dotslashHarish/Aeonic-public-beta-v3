@@ -123,7 +123,7 @@ extension LocalEngine {
             case "not_for": try notForGroup(id, txId: (b["tx_id"] as? String) ?? "")
             default:
                 let who = b["member"] as? String
-                try editGroup(id, name: b["name"] as? String, add: b["add"] as? String, rename: who.flatMap { m in (b["rename"] as? String).map { (m, $0) } }, remove: b["remove"] as? String)
+                try editGroup(id, name: b["name"] as? String, add: b["add"] as? String, rename: who.flatMap { m in (b["rename"] as? String).map { (m, $0) } }, remove: b["remove"] as? String, paypal: b["paypal"] as? String)
             }
             result = ok()
         case ("DELETE", "api/groups/:id"): try removeGroup(id); result = ok()

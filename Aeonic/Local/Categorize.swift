@@ -49,7 +49,7 @@ enum Categorize {
         ("Electricity & gas", #"stadtwerke|vattenfall|e\.on|eon energie|enbw|yello|lichtblick|ostrom|tibber|\bswm\b|strom"#, "housing", ""),
         ("Telekom", #"telekom"#, "phone", ""),
         ("Vodafone", #"vodafone"#, "phone", ""),
-        ("O2", #"\bo2\b|telefonica"#, "phone", ""),
+        ("O2", #"\bo2\b|\bo2[- ]?online|telef[oó]nica"#, "phone", ""),
         ("1&1", #"1&1|1und1"#, "phone", ""),
         ("congstar", #"congstar"#, "phone", ""),
         ("Aldi Talk", #"aldi talk"#, "phone", ""),
@@ -93,7 +93,7 @@ enum Categorize {
         ("Fuel", #"\baral\b|\bshell\b|\besso\b|\bjet\b|totalenergies|\bavia\b|tankstelle"#, "transport", ""),
         ("Semester fee", #"semesterbeitrag|r[üu]ckmeldung|studierendensekretariat|universit[äa]t|hochschule"#, "uni", ""),
         ("Bookstore", #"thalia|hugendubel|buchhandlung|lehmanns|copyshop|copy ?shop"#, "uni", ""),
-        ("Health insurance", #"\btk\b|techniker krankenkasse|\baok\b|barmer|\bdak\b|krankenkasse|ikk"#, "insurance", ""),
+        ("Health insurance", #"\btk\b(?! ?maxx)|techniker krankenkasse|\baok\b|barmer|\bdak\b|krankenkasse|ikk"#, "insurance", ""),
         ("Pharmacy", #"apotheke|docmorris|shop apotheke"#, "health", ""),
         ("McFit", #"mcfit"#, "health", ""),
         ("FitX", #"fitx"#, "health", ""),
@@ -116,7 +116,8 @@ enum Categorize {
         ("Bar & club", #"\bbar\b|kneipe|club|biergarten|cocktail|\bpub\b"#, "fun", ""),
         ("Amazon", #"amazon|amzn"#, "shopping", ""),
         ("Zalando", #"zalando"#, "shopping", ""),
-        ("H&M", #"h ?& ?m\b|hennes"#, "shopping", ""),
+        ("H&M", #"h ?& ?m\b|hennes|\bhm\.com|\bhm com\b"#, "shopping", ""),
+        ("The North Face", #"\btnf\b|north ?face"#, "shopping", ""),
         ("Primark", #"primark"#, "shopping", ""),
         ("About You", #"about ?you"#, "shopping", ""),
         ("MediaMarkt", #"media ?markt|saturn"#, "shopping", ""),
@@ -147,7 +148,9 @@ enum Categorize {
     private static let noise = rx(#"(\d{2,}[\d./:T-]*|//.*$|/de\b|debitk.*$|kartenzahlung|lastschrift|sepa|ec[- ]?karte|girocard|visa|mastercard|einkauf|vom|datum|uhr|ref\.?|end-to-end.*$|mandat.*$|glaeubiger.*$|gläubiger.*$)"#)
     private static let cardPrefix = rx(#"^\s*(abrechnung karte|kartenzahlung|kartenumsatz|ec[- ]?karte|girocard|debitkarte)\b[\s:/-]*"#)
     private static let paypalTarget = rx(#"(?:ihr einkauf bei|einkauf bei|purchase at|bei)\s+([^,./]+)"#)
-    private static let processor = rx(#"paypal|klarna|sumup|adyen|stripe|visa|mastercard"#)
+    private static let processor = rx(#"paypal|klarna|sumup|adyen|stripe|visa|mastercard|\bi?zettle\b|\bmollie\b|payone|worldpay|concardis|\bnexi\b|unzer|heidelpay|checkout\.com|\bmypos\b|\bteya\b|viva ?wallet|first data|telecash|\bsq ?\*"#)
+    /// Companies that take card payments for shops, at the front of the text: "SumUp  *Cafe Sonne", "SQ *BAKERY".
+    private static let takesPayments = rx(#"^\s*(?:(?:adyen|stripe(?: payments?)?(?: europe)?|sumup(?: payments?)?|(?:paypal )?i?zettle|mollie(?: payments?)?|klarna(?: bank)?|bs payone|payone|worldpay|concardis|nexi(?: germany)?|unzer(?: e-?com)?|heidelpay|checkout\.com|mypos|teya(?: iceland)?|viva ?wallet|first data|telecash)(?![a-zäöüß0-9])(?:[\s.,]*(?:n\.? ?v\b|b\.? ?v\b|a\.? ?b\b|gmbh\b|ag\b|se\b|ltd\b|limited\b|inc\b|\(publ\)|publ\b))*|(?:sq|sp|pp|paypal|izl|zlr) ?(?=\*))[\s*.:,/|_-]*"#)
 
     static func matches(_ re: NSRegularExpression, _ s: String) -> Bool {
         re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
@@ -181,8 +184,26 @@ enum Categorize {
         return rest.isEmpty ? nil : rest
     }
 
+    /// The shop behind a company that takes payments: "SumUp *Cafe Sonne" -> "Cafe Sonne". Left alone when nothing but numbers and
+    /// references follows, because then the company is all there is to show.
+    static func shop(_ s: String?) -> String? {
+        guard let s, let m = takesPayments.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), let r = Range(m.range, in: s) else { return s }
+        let rest = String(s[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+        let name = cleanPayee(rest)
+        guard name != "Unknown", name.split(separator: " ").contains(where: { $0.count > 1 && $0.allSatisfy { !$0.isNumber } }) else { return s }
+        return rest
+    }
+
+    /// What to show and count a stored payment under when today's rules know better. Nil when its name can stay.
+    static func better(_ merchant: String, _ raw: String, _ amount: Double) -> (name: String, category: String)? {
+        let (name, cat) = identify(raw, amount)
+        guard name != merchant else { return nil }
+        // Only what version 1 got better: these stores, and payments named after the company that took them.
+        return ["H&M", "The North Face", "O2", "TK Maxx"].contains(name) || shop(merchant) != merchant ? (name, cat) : nil
+    }
+
     private static func text(_ raw: String, _ hint: String?) -> String {
-        let raw = stripCard(raw), hint = stripCard(hint)
+        let raw = shop(stripCard(raw)), hint = shop(stripCard(hint))
         let t = [hint, raw].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         if t.range(of: "paypal", options: .caseInsensitive) != nil, let r = raw,
            let m = paypalTarget.firstMatch(in: r, range: NSRange(r.startIndex..., in: r)),
@@ -207,7 +228,7 @@ enum Categorize {
 
     /// Store name and category for one transaction.
     static func identify(_ raw: String, _ amount: Double, hint: String? = nil) -> (String, String) {
-        let hint = stripCard(hint).flatMap { $0.isEmpty ? nil : $0 }
+        let hint = shop(stripCard(hint)).flatMap { $0.isEmpty ? nil : $0 }
         let t = text(raw, hint)
         if let (name, cat, _) = match(t, amount) {
             if generic.contains(name) {

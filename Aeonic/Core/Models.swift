@@ -15,6 +15,7 @@ struct Category: Codable, Identifiable, Hashable {
 struct StoreStat: Codable, Identifiable, Hashable {
     var id: String { merchant }
     let merchant: String
+    var raw: String?            // the bank's text, for the logo
     let category: String
     let total: Double
     let count: Int
@@ -201,14 +202,20 @@ struct GroupInfo: Codable, Identifiable, Hashable {
     let lastUsed: String
     let matches: [GroupMatch]
     func name(_ id: String) -> String { members.first { $0.id == id }?.name ?? "Someone" }
+    /// Nobody else is in it yet.
+    var alone: Bool { !members.contains { $0.id != me && !$0.gone } }
+    /// Friends who don't have it on their phone yet, so they can't see what you add.
+    var waiting: [String] { members.filter { $0.id != me && !$0.gone && (link == nil || !$0.joined) }.map(\.name) }
+    /// Has people in it, but none of them can see it: the link was never made.
+    var onlyHere: Bool { link == nil && !alone }
     var friends: String {
         let n = members.filter { $0.id != me && !$0.gone }.map(\.name)
-        return n.count > 3 ? n.prefix(2).joined(separator: ", ") + " and \(n.count - 2) more" : n.joined(separator: ", ")
+        return n.isEmpty ? "Only you so far" : n.count > 3 ? n.prefix(2).joined(separator: ", ") + " and \(n.count - 2) more" : n.joined(separator: ", ")
     }
 }
-struct GroupPerson: Codable, Identifiable, Hashable { let id: String; let name: String; let gone: Bool; let joined: Bool; let balance: Double }
+struct GroupPerson: Codable, Identifiable, Hashable { let id: String; let name: String; let gone: Bool; let joined: Bool; var paypal: String?; let balance: Double }
 /// What a link leads to, before you join.
-struct GroupInvite: Codable, Hashable { let name: String; let group: String?; let people: [Person]; struct Person: Codable, Identifiable, Hashable { let id: String; let name: String; let joined: Bool } }
+struct GroupInvite: Codable, Hashable { let name: String; let group: String?; var me: String?; let people: [Person]; struct Person: Codable, Identifiable, Hashable { let id: String; let name: String; let joined: Bool } }
 struct GroupNews: Codable { let news: [String]; let changed: Bool; let error: String? }
 /// One bill in a group. `effect` is what it does for you: above zero you get money back, below zero you owe.
 struct GroupBill: Codable, Identifiable, Hashable {
@@ -301,6 +308,7 @@ struct RegularPayment: Codable, Identifiable, Hashable {
     struct Paid: Codable, Hashable { let date: String; let amount: Double }
     let id: String
     let name: String
+    var raw: String?        // the bank's text, for the logo
     let category: String
     let amount: Double
     let every: String

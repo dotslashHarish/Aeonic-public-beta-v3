@@ -8,6 +8,7 @@ struct OverviewPage: View {
     @State private var money: WidgetSnapshot?       // the same numbers the widget shows
     @State private var start: PaydayBalance?
     @State private var days: [SpendDay] = []
+    @State private var due: Double?                 // bills that still leave the bank this month
     @State private var working = false
     @State private var accounts = false
     @AppStorage(WidgetBridge.rentKey) private var rent = false
@@ -47,7 +48,7 @@ struct OverviewPage: View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: textSize.isAccessibilitySize ? 1 : 2)
         return LazyVGrid(columns: columns, spacing: 12) {
             Button { AppRouter.shared.tab = .budget; AppRouter.shared.regular = true } label: {
-                Tile(label: "Bills paid", sub: (state.billsBudget ?? 0) > 0 ? "of \(Money.format(state.billsBudget ?? 0, whole: true))" : "in \(Dates.monthName(state.month))") {
+                Tile(label: "Bills paid", sub: (due ?? 0) >= 0.5 ? "\(Money.format(due ?? 0, whole: true)) still due" : "in \(Dates.monthName(state.month))") {
                     RollingMoney(value: state.billsSpent ?? 0, whole: true)
                 }
             }
@@ -76,11 +77,12 @@ struct OverviewPage: View {
     private func load() async {
         guard let engine = model.engine else { return }
         let m = await WidgetBridge.snapshot(engine), p = await engine.paydayBalance(), usual = await engine.usualRent()
+        let still = await engine.safeToSpend().bills.filter { Spending.isBill($0.category) }.reduce(0) { $0 + $1.amount }
         let month = AppModel.monthString(Date())
         let txs: [Transaction]? = try? await model.api.get("api/transactions", query: ["month": month])
         guard !Task.isCancelled else { return }
         let d = txs.map { SpendDay.month(month, $0, spending: Set(state.categories.filter { ["needs", "wants"].contains($0.group) }.map(\.id)), usualRent: usual) } ?? days
-        if money == nil { money = m; start = p; days = d } else { withAnimation(Motion.spring) { money = m; start = p; days = d } }
+        if money == nil { money = m; start = p; days = d; due = still } else { withAnimation(Motion.spring) { money = m; start = p; days = d; due = still } }
     }
 }
 

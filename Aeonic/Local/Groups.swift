@@ -5,6 +5,15 @@ struct GroupMember: Codable, Hashable {
     var name: String
     var gone: Bool?             // left the group, but still part of older bills
     var joined: Bool?           // has the group on their own phone (see GroupShare)
+    var paypal: String?         // their paypal.me name, so friends can pay them back there
+
+    /// The name in "paypal.me/name", "@name" or a whole link. Nothing else gets through: it ends up in a link friends tap.
+    static func paypalName(_ s: String?) -> String? {
+        guard var n = s?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        if let r = n.range(of: #"^(https?://)?(www\.)?paypal\.(me|com/paypalme)/"#, options: [.regularExpression, .caseInsensitive]) { n = String(n[r.upperBound...].prefix { $0 != "/" && $0 != "?" }) }
+        if n.hasPrefix("@") { n.removeFirst() }
+        return n.range(of: "^[A-Za-z0-9]{1,20}$", options: .regularExpression) != nil ? n : nil
+    }
 }
 
 /// One bill in a group: who paid it and what each person's part is.
@@ -110,13 +119,13 @@ extension LocalEngine {
 
     // MARK: Groups and people
 
+    /// Friends can come later, with a link or by name.
     @discardableResult
     func addGroup(name: String, people: [String]) throws -> String {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines), me = newId()
         guard !n.isEmpty else { throw bad("Give the group a name.") }
         var g = SplitGroup(id: newId(), name: String(n.prefix(40)), me: me, members: [GroupMember(id: me, name: "You")], createdAt: Day.nowStamp())
         for p in people where !p.trimmingCharacters(in: .whitespaces).isEmpty { try Self.join(&g, p) }
-        guard g.members.count > 1 else { throw bad("Add at least one friend.") }
         data.groups = (data.groups ?? []) + [g]
         try commit()
         return g.id
@@ -133,7 +142,7 @@ extension LocalEngine {
         g.members.append(GroupMember(id: UUID().uuidString.lowercased(), name: n))
     }
 
-    func editGroup(_ id: String, name: String?, add: String?, rename: (String, String)?, remove: String?) throws {
+    func editGroup(_ id: String, name: String?, add: String?, rename: (String, String)?, remove: String?, paypal: String? = nil) throws {
         let i = try group(id)
         var g = data.groups![i]
         if let name { let n = name.trimmingCharacters(in: .whitespacesAndNewlines); guard !n.isEmpty else { throw bad("Give the group a name.") }; g.name = String(n.prefix(40)) }
@@ -143,6 +152,11 @@ extension LocalEngine {
             guard !n.isEmpty else { throw bad("Enter a name.") }
             guard !g.members.contains(where: { $0.id != who && $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { throw bad("\(n) is already in this group.") }
             g.members[m].name = n
+        }
+        if let paypal, let m = g.members.firstIndex(where: { $0.id == g.me }) {
+            let n = GroupMember.paypalName(paypal)
+            guard n != nil || paypal.trimmingCharacters(in: .whitespaces).isEmpty else { throw bad("That isn't a PayPal.Me name. It's the part after paypal.me/.") }
+            g.members[m].paypal = n
         }
         if let who = remove, who != g.me, let m = g.members.firstIndex(where: { $0.id == who }) {
             guard g.balances()[who, default: 0] == 0 else { throw bad("Settle up with \(g.members[m].name) first.") }
@@ -412,7 +426,7 @@ extension LocalEngine {
                 ["id": p.id, "from": p.from, "to": p.to, "amount": p.amount, "date": p.date, "cash": p.cash, "bank": p.txId != nil]
             }
             return ["id": g.id, "name": g.name, "me": g.me, "link": groupLink(g) ?? NSNull(), "my_name": g.members.first { $0.id == g.me }?.name ?? "You",
-                    "members": g.members.map { ["id": $0.id, "name": g.name($0.id), "gone": $0.gone ?? false, "joined": $0.joined ?? false, "balance": Double(bal[$0.id] ?? 0) / 100] as J },
+                    "members": g.members.map { ["id": $0.id, "name": g.name($0.id), "gone": $0.gone ?? false, "joined": $0.joined ?? false, "paypal": $0.paypal ?? NSNull(), "balance": Double(bal[$0.id] ?? 0) / 100] as J },
                     "expenses": bills, "payments": paid, "debts": debts.map { ["from": $0.from, "to": $0.to, "amount": $0.amount] as J },
                     "get_back": r2(debts.filter { $0.to == g.me }.reduce(0) { $0 + $1.amount }), "owe": r2(debts.filter { $0.from == g.me }.reduce(0) { $0 + $1.amount }),
                     "last_used": g.expenses.map(\.createdAt).max() ?? g.createdAt,

@@ -56,7 +56,7 @@ struct FilteredTransactions: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            if let s = filter.store { StoreMark(store: s, category: filter.category, size: 52) }
+            if let s = filter.store { StoreMark(store: s, raw: items.first?.rawName, category: filter.category, size: 52) }
             else { CategoryIcon(category: filter.category, size: 52) }
             VStack(alignment: .leading, spacing: 2) {
                 RollingMoney(value: abs(total)).font(.system(size: 32, weight: .bold, design: .rounded))

@@ -1,6 +1,6 @@
 import Foundation
 
-// Everything Aeonic knows, kept in one file on this device. No server, no iCloud, no backups.
+// Everything Aeonic knows, kept in one file on this device, with local copies next to it in case that file is ever damaged.
 
 struct StoredTx: Codable, Hashable {
     var id: String
@@ -72,6 +72,7 @@ struct LocalSettings: Codable, Hashable {
     // Optional so data saved by earlier versions still loads.
     var unalertedTx: [String]?      // new bank transactions not yet announced
     var insuranceMoved: Bool?       // insurance got its own category (done once)
+    var namesVersion: Int?          // the store names your payments were last checked against
     var budgetAlerts: [String]?     // "2026-12:dining:80" warnings already sent
     var alertedKeys: [String]?      // "date|amount|store" of purchases already announced (pending ones come back once booked)
 }
@@ -99,37 +100,109 @@ struct LocalData: Codable {
 /// Reads and writes Aeonic's file in the app's private folder. The file is encrypted by iOS while the
 /// phone is locked (after the first unlock, so background refresh can still update it) and is excluded
 /// from iCloud and computer backups, so your data stays on this phone only.
-final class LocalStore: Sendable {
+/// Updating or offloading Aeonic leaves this folder alone. Deleting Aeonic removes it: that's what the kept copy is for.
+final class LocalStore: @unchecked Sendable {
     let url: URL
+    let kept: KeptCopy?
+    static let days = 7
 
-    init(folder: URL? = nil) {
+    private let lock = NSLock()
+    private var unread = false                          // the file is there but iOS won't let us read it yet
+    private var note: String?
+
+    init(folder: URL? = nil, kept: KeptCopy? = nil) {
         let dir = folder ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Sprout", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("sprout-data.json")
+        self.kept = kept
     }
 
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
+    /// The file couldn't be read when Aeonic started, for example before the iPhone was unlocked for the first time.
+    var needsReload: Bool { lock.withLock { unread } }
+    /// What had to be brought back when Aeonic started, to tell you once.
+    func takeNote() -> String? { lock.withLock { defer { note = nil }; return note } }
+
+    private var copiesFolder: URL { url.deletingLastPathComponent().appendingPathComponent("copies", isDirectory: true) }
+    /// The copies of the last days, newest first.
+    var copies: [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: copiesFolder, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    private static func read(_ u: URL) -> LocalData? { (try? Data(contentsOf: u)).flatMap { try? JSONDecoder().decode(LocalData.self, from: $0) } }
 
     func load() -> LocalData {
-        guard let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode(LocalData.self, from: d) else { return LocalData() }
+        lock.withLock { unread = false }
+        if exists {
+            guard let bytes = try? Data(contentsOf: url) else { lock.withLock { unread = true }; return LocalData() }
+            if let v = try? JSONDecoder().decode(LocalData.self, from: bytes) { return v }
+            // Damaged. Put it aside, never throw it away.
+            let aside = url.deletingLastPathComponent().appendingPathComponent("unreadable-\(Int(Date().timeIntervalSince1970)).json")
+            guard (try? FileManager.default.moveItem(at: url, to: aside)) != nil else { lock.withLock { unread = true }; return LocalData() }
+        }
+        for c in copies { if let v = Self.read(c) { return bringBack(v, "Your data file was damaged. Aeonic went back to the copy of \(Day.said(String(c.deletingPathExtension().lastPathComponent))).") } }
+        if let v = kept?.load() { return bringBack(v, "Welcome back. Your \(v.transactions.count) transactions were still on this iPhone.") }
+        return LocalData()
+    }
+
+    private func bringBack(_ v: LocalData, _ why: String) -> LocalData {
+        try? save(v)
+        lock.withLock { note = why }
         return v
     }
 
     func save(_ data: LocalData) throws {
+        guard !needsReload else { throw APIError(message: "Aeonic can't open its data yet. Unlock your iPhone and open Aeonic again.") }
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
         let bytes = try enc.encode(data)
+        copyOfToday()
         #if os(iOS)
         try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
         try bytes.write(to: url, options: [.atomic])
         #endif
+        Self.keepOutOfBackups(url)
+    }
+
+    private static func keepOutOfBackups(_ url: URL) {
         var u = url
         var rv = URLResourceValues()
         rv.isExcludedFromBackup = true
         try? u.setResourceValues(rv)
     }
+
+    /// Before the first change of a day, the file as it was is copied. The last 7 days are kept.
+    private func copyOfToday() {
+        let fm = FileManager.default, today = copiesFolder.appendingPathComponent(Day.string(Date()) + ".json")
+        guard exists, !fm.fileExists(atPath: today.path) else { return }
+        try? fm.createDirectory(at: copiesFolder, withIntermediateDirectories: true)
+        Self.keepOutOfBackups(copiesFolder)
+        try? fm.copyItem(at: url, to: today)
+        for old in copies.dropFirst(Self.days) { try? fm.removeItem(at: old) }
+    }
+
+    /// "Erase everything": the file, its copies and the kept copy.
+    func erase() {
+        let fm = FileManager.default
+        for u in (try? fm.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? []
+        where u == url || u.lastPathComponent == "copies" || u.lastPathComponent.hasPrefix("unreadable-") { try? fm.removeItem(at: u) }
+        kept?.forget()
+    }
+
+    static func size(_ u: URL) -> Int {
+        let fm = FileManager.default
+        var dir: ObjCBool = false
+        guard fm.fileExists(atPath: u.path, isDirectory: &dir) else { return 0 }
+        guard dir.boolValue else { return (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+        var n = 0
+        for case let f as URL in fm.enumerator(at: u, includingPropertiesForKeys: [.fileSizeKey]) ?? .init() { n += (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+        return n
+    }
+    var dataSize: Int { Self.size(url) }
+    var copiesSize: Int { Self.size(copiesFolder) }
 }
 
 /// Calendar days as "yyyy-MM-dd" strings, Monday-first weeks (as in Germany), in the phone's time zone.

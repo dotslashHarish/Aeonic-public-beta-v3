@@ -5,6 +5,11 @@
 	<!-- Shared by the app and its widgets. Follows APP_ID in the build settings. -->
 	<key>AppGroup</key>
 	<string>group.$(APP_ID)</string>
+	<!-- The microphone next to the fields. Speech becomes text on the iPhone itself. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Aeonic listens only while you dictate. Your voice is turned into text on your iPhone and isn't saved.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Aeonic turns what you say into text on your iPhone.</string>
 	<!-- Links to a friend's group: aeonic://join#... -->
 	<key>CFBundleURLTypes</key>
 	<array>

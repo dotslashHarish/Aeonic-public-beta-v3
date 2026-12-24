@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// Settings → Ask Aeonic: who answers, your key for an online AI, and exactly what it gets to see.
+/// The gear in Ask Aeonic: who answers, your key for an online AI, and exactly what it gets to see.
 struct AskSettingsView: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(AIProvider.choiceKey) private var choice = AIProvider.apple.rawValue

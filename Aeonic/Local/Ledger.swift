@@ -60,6 +60,28 @@ actor LocalEngine {
 
     func snapshot() -> LocalData { data }
 
+    /// The file couldn't be read when Aeonic started: try again now that the iPhone is unlocked.
+    func reloadIfNeeded() {
+        guard store.needsReload else { return }
+        data = store.load()
+        effective = nil
+        Categorize.custom = data.customCategories ?? []
+    }
+
+    /// Refreshes the copy that stays on this iPhone if Aeonic is deleted.
+    @discardableResult func keepCopy() -> Bool {
+        guard let kept = store.kept, !store.needsReload else { return false }
+        return KeptCopy.wanted && kept.save(data)
+    }
+
+    /// Saves everything and reads it back. True only when the file on this iPhone holds exactly what Aeonic knows.
+    func safeToOffload() -> Bool {
+        guard (try? commit()) != nil, let bytes = try? Data(contentsOf: store.url), let back = try? JSONDecoder().decode(LocalData.self, from: bytes) else { return false }
+        let e = JSONEncoder(); e.outputFormatting = .sortedKeys
+        guard let a = try? e.encode(back), let b = try? e.encode(data), a == b else { return false }
+        return !KeptCopy.wanted || data.transactions.isEmpty || store.kept == nil || keepCopy()
+    }
+
     // MARK: Transactions
 
     func dedupeKey(_ d: String, _ amount: Double, _ raw: String) -> String {
@@ -81,7 +103,7 @@ actor LocalEngine {
         }
         let key = dedupeKey(d, amount, raw)
         // Bank feeds carry their own IDs and update in place; files and hand entries are matched by content.
-        if source == "csv" || source == "demo", data.transactions.lazy.filter({ $0.dedupeKey == key }).count >= copy { return false }
+        if source == "csv" || source == "demo", data.transactions.lazy.filter({ $0.dedupeKey == key && $0.source != "enablebanking" }).count >= copy { return false }
         effective = nil
         if let txId, let i = data.transactions.firstIndex(where: { $0.id == txId }) {
             var t = data.transactions[i]
@@ -160,7 +182,7 @@ actor LocalEngine {
     func summarize(_ start: String, _ end: String) -> Summary {
         let rows = listTx(start, end)
         var s = Summary()
-        var stores: [String: (merchant: String, category: String, total: Double, count: Int, largest: Double, order: Int)] = [:]
+        var stores: [String: (merchant: String, category: String, total: Double, count: Int, largest: Double, order: Int, raw: String)] = [:]
         for t in rows {
             let c = t.category
             if c == "income" { s.income += t.amount; continue }
@@ -172,7 +194,7 @@ actor LocalEngine {
             s.byCat[c, default: 0] += out
             if c == "savings" { s.saved += out; continue }
             s.spent += out
-            var st = stores[t.merchant] ?? (t.merchant, c, 0, 0, 0, stores.count)
+            var st = stores[t.merchant] ?? (t.merchant, c, 0, 0, 0, stores.count, t.rawName)      // the newest one's text, for the logo
             st.total += out
             st.count += out > 0 ? 1 : 0
             st.largest = max(st.largest, out)
@@ -181,7 +203,7 @@ actor LocalEngine {
         let spent = s.spent
         s.stores = stores.values.sorted { $0.total != $1.total ? $0.total > $1.total : $0.order < $1.order }.map { st in
             let total = r2(st.total)
-            return ["merchant": st.merchant, "category": st.category, "total": total, "count": st.count, "largest": r2(st.largest),
+            return ["merchant": st.merchant, "raw": st.raw, "category": st.category, "total": total, "count": st.count, "largest": r2(st.largest),
                     "avg": st.count > 0 ? r2(total / Double(st.count)) : 0, "share": spent > 0 ? (total / spent * 10000).rounded() / 10000 : 0]
         }
         s.count = rows.count

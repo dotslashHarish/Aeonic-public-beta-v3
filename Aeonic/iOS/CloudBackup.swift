@@ -17,7 +17,7 @@ final class CloudBackup: ObservableObject {
     @Published private(set) var lastBackup: Date? = UserDefaults.standard.object(forKey: "lastCloudBackup") as? Date
     @Published private(set) var error: String?
 
-    @Published private(set) var hasPassword = Keychain.get("backup.key") != nil
+    @Published private(set) var hasPassword = Keychain.get("backup.key") != nil && CloudBackup.salt != nil
 
     init() { folderName = resolve().map(Self.name) }
 
@@ -29,8 +29,17 @@ final class CloudBackup: ObservableObject {
         let salt = CloudCrypto.newSalt()
         guard let key = CloudCrypto.key(password: password, salt: salt) else { throw APIError(message: "Enter a password.") }
         UserDefaults.standard.set(salt, forKey: "backup.salt")
+        Keychain.set(salt.base64EncodedString(), for: "backup.salt")       // stays with the key when Aeonic is deleted
         Keychain.set(key.withUnsafeBytes { Data($0) }.base64EncodedString(), for: "backup.key")
         hasPassword = true
+    }
+
+    private static var salt: Data? { UserDefaults.standard.data(forKey: "backup.salt") ?? Keychain.get("backup.salt").flatMap { Data(base64Encoded: $0) } }
+
+    /// The encrypted backup file, for iCloud Drive or Google Drive. Nil without a password.
+    func sealed(_ engine: LocalEngine) async -> Data? {
+        guard let key, let salt = Self.salt, let plain = try? await engine.exportBackup(), let box = try? CloudCrypto.seal(plain, key: key) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: ["sprout_backup": 2, "salt": salt.base64EncodedString(), "data": box.base64EncodedString()])
     }
 
     private var key: SymmetricKey? { Keychain.get("backup.key").flatMap { Data(base64Encoded: $0) }.map { SymmetricKey(data: $0) } }
@@ -81,12 +90,8 @@ final class CloudBackup: ObservableObject {
     /// Writes the latest copy. Called when you leave the app and after a bank sync.
     func backUp(engine: LocalEngine?) async {
         guard let engine, let folder = resolve() else { return }
-        guard let key, let salt = UserDefaults.standard.data(forKey: "backup.salt") else {
-            error = "Backups are paused: choose a backup password first."; return
-        }
-        guard let plain = try? await engine.exportBackup(), let box = try? CloudCrypto.seal(plain, key: key),
-              let data = try? JSONSerialization.data(withJSONObject: ["sprout_backup": 2, "salt": salt.base64EncodedString(),
-                                                                       "data": box.base64EncodedString()]) else { return }
+        guard hasPassword else { error = "Backups are paused: choose a backup password first."; return }
+        guard let data = await sealed(engine) else { return }
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         // Saved under one of the app's old names before: rename that file instead of leaving an old copy next to the new one.
@@ -116,21 +121,26 @@ final class CloudBackup: ObservableObject {
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &failure) { bytes = try? Data(contentsOf: $0) }
         guard let bytes, bytes.count < 50_000_000 else { throw APIError(message: "That isn't an Aeonic backup.") }
         let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        return (try contents(bytes), date)
+    }
+
+    static func contents(_ bytes: Data) throws -> Contents {
         if let j = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any], j["sprout_backup"] != nil,
            let salt = (j["salt"] as? String).flatMap({ Data(base64Encoded: $0) }),
            let box = (j["data"] as? String).flatMap({ Data(base64Encoded: $0) }) {
-            return (.sealed(salt: salt, box: box), date)
+            return .sealed(salt: salt, box: box)
         }
         guard let d = try? JSONDecoder().decode(LocalData.self, from: bytes), !d.transactions.isEmpty else {
             throw APIError(message: "That isn't an Aeonic backup.")
         }
-        return (.plain(d), date)
+        return .plain(d)
     }
 }
 
 /// Settings section: where the backup goes, when it last happened, and restoring.
 struct CloudBackupSection: View {
     @EnvironmentObject var model: AppModel
+    let export: () -> Void          // a copy you keep somewhere yourself
     @ObservedObject private var backup = CloudBackup.shared
     @State private var choosingFolder = false
     @State private var choosingFile = false
@@ -159,8 +169,10 @@ struct CloudBackupSection: View {
                     if backup.hasPassword { choosingFolder = true } else { folderAfterPassword = true; askNewPassword = true }
                 } label: { Label("Back up to iCloud Drive", systemImage: "icloud.and.arrow.up") }
             }
+            NavigationLink { GoogleDriveView() } label: { Label("Back up to Google Drive", systemImage: "externaldrive.badge.icloud") }
             Button { choosingFile = true } label: { Label("Restore from a backup", systemImage: "icloud.and.arrow.down") }
-        } header: { Text("iCloud Drive backup") } footer: {
+            Button(action: export) { Label("Export a backup", systemImage: "square.and.arrow.up") }
+        } header: { Text("Backup") } footer: {
             Text(backup.error ?? "Choose a folder in iCloud Drive and Aeonic saves an encrypted copy there every time you leave the app. On a new iPhone, restore it here with your backup password. Your bank access key isn't in the backup: set up bank access again after restoring.")
         }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { r in

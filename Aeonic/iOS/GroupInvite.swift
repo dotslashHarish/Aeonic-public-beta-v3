@@ -6,17 +6,20 @@ private struct Link: Codable { let link: String }
 
 /// On a group's page: invite friends, or see who has it on their phone.
 struct InviteRow: View {
+    @ObservedObject private var sync = GroupSync.shared
     let group: GroupInfo
     let action: () -> Void
+    private func list(_ n: [String]) -> String { n.count > 3 ? "\(n.count) friends" : n.formatted(.list(type: .and).locale(Locale(identifier: "en"))) }
     var body: some View {
-        let on = group.members.filter { $0.id != group.me && $0.joined && !$0.gone }.map(\.name)
+        let on = group.members.filter { $0.id != group.me && $0.joined && !$0.gone }.map(\.name), off = group.waiting
+        let missing = group.onlyHere || !off.isEmpty && group.link != nil       // someone in it can't see it
         Button(action: action) {
             HStack(spacing: 12) {
-                Image(systemName: group.link == nil ? "paperplane.fill" : "iphone").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                    .frame(width: 36, height: 36).background(Theme.accent.opacity(0.16), in: Circle())
+                Image(systemName: group.link == nil ? "paperplane.fill" : "iphone").font(.subheadline.weight(.semibold)).foregroundStyle(missing ? Theme.amber : Theme.accent)
+                    .frame(width: 36, height: 36).background((missing ? Theme.amber : Theme.accent).opacity(0.16), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(group.link == nil ? "Invite friends" : on.isEmpty ? "Nobody has joined yet" : "Shared with \(on.formatted(.list(type: .and).locale(Locale(identifier: "en"))))").font(.body.weight(.medium))
-                    Text(group.link == nil ? "What they add shows up here by itself." : on.isEmpty ? "Send the link again" : "Everyone sees the same bills.").font(.caption).foregroundStyle(.secondary)
+                    Text(group.onlyHere ? "\(list(off)) can't see this yet" : group.link == nil ? "Invite friends" : on.isEmpty ? "Nobody has joined yet" : "Shared with \(list(on))").font(.body.weight(.medium))
+                    Text(group.onlyHere ? "Send the link, then it's on their phone too." : group.link == nil ? "What they add shows up here by itself." : on.isEmpty ? "Send the link again" : missing ? "\(list(off)) \(off.count == 1 ? "hasn't" : "haven't") joined yet. Send the link again" : sync.checked.map { "Everyone sees the same bills. Checked \($0)" } ?? "Everyone sees the same bills.").font(.caption).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -34,6 +37,7 @@ struct InviteSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     let group: GroupInfo
+    var split: String? = nil                    // opened right after you split this
     @AppStorage("groupName") private var saved = ""
     @State private var name = ""
     @State private var made: String?
@@ -50,8 +54,8 @@ struct InviteSheet: View {
                     Section {
                         ShareLink(item: link, subject: Text(group.name), message: Text("Join \(group.name) and add what you paid:")) { Label("Send the link", systemImage: "paperplane.fill").fontWeight(.semibold) }
                         Button { UIPasteboard.general.url = link; copied = true } label: { Label(copied ? "Copied" : "Copy the link", systemImage: copied ? "checkmark" : "doc.on.doc") }
-                    } footer: { Text("Your friend taps it, chooses their name and adds what they paid. Whoever has the link can see and add bills, so only send it to people in \(group.name).") }
-                    Section("Who's in") {
+                    } footer: { Text("Your friend taps it, opens it in Aeonic and chooses their name. Without Aeonic it works in their browser. Whoever has the link can see and add bills, so only send it to people in \(group.name).") }
+                    if !group.alone { Section("Who's in") {
                         ForEach(group.members.filter { !$0.gone && $0.id != group.me }) { m in
                             HStack(spacing: 12) {
                                 GroupBadge(name: m.name, size: 32, round: true)
@@ -61,11 +65,14 @@ struct InviteSheet: View {
                             }
                             .accessibilityElement(children: .combine)
                         }
-                    }
+                    } }
                     Section { Button("Turn off the link", role: .destructive) { asking = true }.disabled(working) } footer: { if let error { Text(error).foregroundStyle(Theme.bad) } }
                 } else {
+                    if let split {
+                        Section { Label("\(split) is split. \(group.waiting.count == 1 ? group.waiting[0] : "Your friends") can't see it until you send the link.", systemImage: "eye.slash").foregroundStyle(Color.primary) }
+                    }
                     Section {
-                        TextField("What friends call you", text: $name).textContentType(.givenName).submitLabel(.done)
+                        TextField("What friends call you", text: $name).textContentType(.givenName).submitLabel(.done).dictates($name)
                     } header: { Text("Your name") } footer: {
                         if let error { Text(error).foregroundStyle(Theme.bad) }
                         else { Text("Friends see this name, the bills in \(group.name) and who owes what. They never see your bank, your balance or anything else in Aeonic. The bills are locked on your iPhone before they're sent; only the link opens them.") }
@@ -82,7 +89,7 @@ struct InviteSheet: View {
             }
             .navigationTitle("Invite to \(group.name)").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if made == nil && group.link == nil { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                if made == nil && group.link == nil { ToolbarItem(placement: .cancellationAction) { Button(split == nil ? "Cancel" : "Not now") { dismiss() } } }
                 else { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             }
             .confirmationDialog("Turn off the link?", isPresented: $asking, titleVisibility: .visible) {
@@ -141,7 +148,7 @@ struct JoinSheet: View {
                             Button { me = p.id; typing = false } label: { row(p.name, p.joined ? "Joined already" : nil, on: me == p.id) }
                         }
                         Button { me = ""; typing = true } label: { row("Someone else", nil, on: me == "", other: true) }
-                        if me == "" { TextField("Your name", text: $name).textContentType(.givenName).focused($typing) }
+                        if me == "" { TextField("Your name", text: $name).textContentType(.givenName).focused($typing).dictates($name) }
                     } header: { Text("Which one are you?") } footer: { note("Your part of each bill counts as your spending. Friends never see your bank or your balance.") }
                 } else {
                     Section {
@@ -188,7 +195,7 @@ struct JoinSheet: View {
             do {
                 let i: GroupInvite = try await model.api.send("POST", "api/groups/look", body: ["link": link])
                 if let id = i.group { dismiss(); onDone(id); return }       // you're in it already
-                withAnimation(Motion.spring) { invite = i }
+                withAnimation(Motion.spring) { invite = i; me = i.me ?? (i.people.allSatisfy(\.joined) ? "" : nil) }     // the same person as last time, or new when no name is free
             } catch { self.error = error.localizedDescription }
         }
     }

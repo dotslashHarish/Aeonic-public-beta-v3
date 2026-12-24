@@ -76,7 +76,7 @@ struct CategoryEditor: View {
                         Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(Color(hex: UInt32(color, radix: 16) ?? 0))
                             .frame(width: 48, height: 48)
                             .background(Color(hex: UInt32(color, radix: 16) ?? 0).opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        TextField("Name, e.g. Gifts", text: $name).font(.headline)
+                        TextField("Name, e.g. Gifts", text: $name).font(.headline).dictates($name)
                     }
                     Picker("Counts as", selection: $group) { Text("Need").tag("needs"); Text("Want").tag("wants") }.pickerStyle(.segmented)
                 } footer: { if let error { Text(error).foregroundStyle(Theme.bad) } }

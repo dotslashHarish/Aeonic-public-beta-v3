@@ -1,35 +1,9 @@
 import Foundation
 import Network
-import Security
 import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
-
-/// Device token storage. The token is the only secret the iPhone holds, so it lives in the Keychain.
-enum Keychain {
-    private static let service = "Sprout"
-
-    static func set(_ value: String?, for key: String) {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                   kSecAttrService as String: service, kSecAttrAccount as String: key]
-        SecItemDelete(base as CFDictionary)
-        guard let value, let data = value.data(using: .utf8) else { return }
-        var add = base
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
-    }
-
-    static func get(_ key: String) -> String? {
-        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccount as String: key, kSecReturnData as String: true,
-                                kSecMatchLimit as String: kSecMatchLimitOne]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        return String(data: d, encoding: .utf8)
-    }
-}
 
 #if os(iOS)
 /// Ends a UIKit background task exactly once.
@@ -165,8 +139,6 @@ final class AppModel: ObservableObject {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
             let file = try Data(contentsOf: url)
-            _ = try CSVImport.read(file)                    // a file Aeonic can't read changes nothing
-            if !isPaired { await startFresh() }
             let r = try await engine.importCSV(file)
             message = "Imported \(r["added"] as? Int ?? 0) new transactions (\(r["skipped"] as? Int ?? 0) already there)"
             await refresh()
@@ -185,6 +157,7 @@ final class AppModel: ObservableObject {
         guard let engine else { return }
         do {
             try await engine.replaceAll(d)
+            await engine.upgradeData()      // a backup from an earlier version
             isPaired = true
             message = "Restored \(d.transactions.count) transactions"
             await refresh()
@@ -212,11 +185,12 @@ final class AppModel: ObservableObject {
 
     func eraseEverything() async {
         guard let engine else { return }
-        try? FileManager.default.removeItem(at: engine.store.url)
+        engine.store.erase()
         Keychain.set(nil, for: EB.keyItem)
         AIProvider.forgetAll()
+        await GoogleDrive.shared.signOut()
         try? await engine.replaceAll(LocalData())
-        try? FileManager.default.removeItem(at: engine.store.url)
+        engine.store.erase()
         state = nil; plan = nil; currentReport = nil
         isPaired = false
         WidgetBridge.clear()
@@ -225,7 +199,9 @@ final class AppModel: ObservableObject {
     /// First thing on launch: upgrade saved data if needed, show your numbers, then sync.
     func launch() async {
         guard let engine else { await refresh(); return }
-        await engine.upgradeData()
+        await engine.reloadIfNeeded()
+        if !engine.store.needsReload { await engine.upgradeData() }
+        if let note = engine.store.takeNote() { message = note }
         await refresh()
         loaded = true
         startWork()
@@ -278,12 +254,13 @@ final class AppModel: ObservableObject {
     }
 
     func openedSync() async {
+        await engine?.reloadIfNeeded()
         Task { await syncGroups() }
         guard let engine, isPaired, online, working, await engine.syncIsDue(minAge: 30 * 60) else { return }
         isSyncing = true
         let synced = (try? await shielded { await engine.syncIfDue(minAge: 30 * 60, userPresent: true) }) ?? false
         isSyncing = false
-        if synced { await postAlerts(); await refresh(); await CloudBackup.shared.backUp(engine: engine); await GoogleSync.shared.save(engine: engine) }
+        if synced { await postAlerts(); await refresh(); await engine.keepCopy(); await CloudBackup.shared.backUp(engine: engine); await GoogleDrive.shared.save(engine: engine); await GoogleSync.shared.save(engine: engine) }
     }
 
     /// Background time from iOS (no one is looking): at most every 6 hours, within the bank's limit.
@@ -296,10 +273,13 @@ final class AppModel: ObservableObject {
 
     /// What friends added to your groups comes in, what you did goes out.
     func syncGroups() async {
-        guard let engine, isPaired, online, GroupServer.current != nil else { return }
+        guard let engine, isPaired, GroupServer.current != nil else { return }
         let shared = await engine.sharesGroups
         UserDefaults.standard.set(shared, forKey: "groupsShared")
-        guard shared, let r = try? await shielded({ await engine.syncGroups() }) else { return }
+        guard shared else { GroupSync.shared.done(nil); return }
+        guard online else { GroupSync.shared.done("No connection. Your group is saved on this iPhone and updates when you're back online."); return }
+        guard let r = try? await shielded({ await engine.syncGroups() }) else { return }
+        GroupSync.shared.done(r.error)
         if r.changed { await refresh() }
         guard !r.news.isEmpty else { return }
         if UIApplication.shared.applicationState == .active { message = r.news.count == 1 ? r.news[0] : "\(r.news.count) changes in your groups" }

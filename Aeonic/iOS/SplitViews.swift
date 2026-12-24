@@ -108,6 +108,8 @@ struct SplitEditor: View {
     @State private var saving = false
     @State private var error: String?
     @State private var newGroup = false
+    @State private var inviting: GroupInfo?     // just split, but friends can't see this group yet
+    @State private var adding: GroupInfo?       // a group with only you in it gets people first
 
     private var total: Double { -(t.fullAmount ?? t.amount) }
     private var group: GroupInfo? { groups.first { $0.id == chosen } }
@@ -137,7 +139,9 @@ struct SplitEditor: View {
                     else if let made, made.group == nil { Text("Split by \(made.people) people so far, without a group. Choose one and save.") }
                     else if group == nil { Text("Choose the group it belongs to.") }
                 }
-                if group != nil { ShareRows(people: members, total: total, draft: $draft) }
+                if let g = group, g.alone {
+                    Section { Button { adding = g } label: { Label("Add people to \(g.name)", systemImage: "person.badge.plus").foregroundStyle(Theme.accent) } } footer: { Text("Only you are in \(g.name) so far. Add who shares this with you.") }
+                } else if group != nil { ShareRows(people: members, total: total, draft: $draft) }
                 if group != nil || made != nil { Section {
                     LabeledContent("Counts as your spending") { Text(Money.format(mine)).foregroundStyle(Color.primary).monospacedDigit().contentTransition(.numericText()) }
                     if group != nil { LabeledContent("You get back") { Text(Money.format(back)).foregroundStyle(Theme.accent).monospacedDigit().contentTransition(.numericText()) } }
@@ -158,6 +162,8 @@ struct SplitEditor: View {
         }
         .sensoryFeedback(.selection, trigger: chosen)
         .sheet(isPresented: $newGroup) { GroupEditor { id in Task { await load(); pick(id) } } }
+        .sheet(item: $inviting, onDismiss: onSaved) { InviteSheet(group: $0, split: t.merchant) }
+        .sheet(item: $adding) { g in GroupEditor(group: g) { id in Task { await load(); pick(id) } } }
         .task { if !started { await start() } }
     }
 
@@ -199,9 +205,12 @@ struct SplitEditor: View {
         do {
             guard let g = group else { return }
             let _: OK = try await model.api.send("PATCH", "api/groups/\(g.id)", body: ["action": "split", "tx_id": t.id].merging(draft.body(total, members)) { a, _ in a })
-            model.message = "\(t.merchant) is in \(g.name). Your part is \(Money.format(mine))"
+            // A split friends never hear about looks finished but isn't: the link comes right after, once per group.
+            let asked = UserDefaults.standard.stringArray(forKey: "groupsAsked") ?? [], hidden = GroupServer.current != nil && g.onlyHere
+            let ask = hidden && !asked.contains(g.id)
+            if !ask { model.message = hidden ? "\(t.merchant) is in \(g.name), only on this iPhone. Send friends the link in Groups" : "\(t.merchant) is in \(g.name). Your part is \(Money.format(mine))" }
             await model.refresh()
-            onSaved()
+            if ask { UserDefaults.standard.set(asked + [g.id], forKey: "groupsAsked"); inviting = g } else { onSaved() }
         } catch { self.error = error.localizedDescription }
     }
 

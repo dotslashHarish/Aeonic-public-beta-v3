@@ -11,6 +11,7 @@ struct ShareRecord: Codable, Hashable {
     var n: String?                  // name or title
     var l: Bool?                    // person: left the group
     var j: Bool?                    // person: has it on their own phone
+    var pp: String?                 // person: their paypal.me name
     var c: String?                  // category
     var d: String?                  // date
     var a: Int?                     // amount
@@ -56,6 +57,7 @@ struct GroupShare: Codable, Hashable {
     var base: [String: ShareRecord] = [:]       // the group as last seen and sent
     var rev: String?                            // which version is online
     var sent = false                            // everything here is online too
+    var server: String?                         // where that is; nil: the first server
 }
 
 /// Everything in a shared group is locked on the phone before it leaves it. The key comes from the link, which only the
@@ -96,6 +98,7 @@ struct GroupLock {
 /// To use your own, change the address here.
 struct GroupServer: Codable {
     var url: String
+    var name: String? { nil }       // the first server
 
     nonisolated(unsafe) static var current: GroupServer? = GroupServer(url: "https://aeonic-groups.aeonic-groups.workers.dev")
     private static let session: URLSession = {
@@ -183,9 +186,9 @@ extension LocalEngine {
     /// This phone's group, the way friends see it.
     func shareRecords(_ g: SplitGroup) -> [String: ShareRecord] {
         var out = ["name": ShareRecord(k: "g", n: g.name)]
-        for m in g.members { out[m.id] = ShareRecord(k: "m", n: m.name, l: m.gone == true ? true : nil, j: m.joined == true ? true : nil) }
+        for m in g.members { out[m.id] = ShareRecord(k: "m", n: m.name, l: m.gone == true ? true : nil, j: m.joined == true ? true : nil, pp: m.paypal) }
         for e in g.expenses {
-            out[e.id] = ShareRecord(k: "e", n: String(e.title.prefix(80)), c: Self.plain(e.category), d: e.date, a: Self.cents(e.total), f: e.payer, s: e.shares.mapValues(Self.cents),
+            out[e.id] = ShareRecord(k: "e", n: String(e.title.prefix(80)), c: Self.plain(e.category), d: e.date, a: Self.cents(e.total), f: e.payer, s: e.shares.mapValues(Self.cents).filter { $0.value > 0 },
                                     w: e.weights, b: e.by ?? g.me, at: e.createdAt)
         }
         for p in g.payments { out[p.id] = ShareRecord(k: "p", d: p.date, a: Self.cents(p.amount), f: p.from, o: p.to, h: p.cash ? true : nil, b: p.by ?? g.me, at: p.createdAt) }
@@ -213,7 +216,7 @@ extension LocalEngine {
                 if all.values.contains(where: { $0.x != true && ($0.f == id || $0.o == id || $0.s?[id] != nil) }) { data.groups![gi].members[i].gone = true } else { data.groups![gi].members.remove(at: i) }
                 continue
             }
-            let m = GroupMember(id: id, name: String(r.n!.prefix(40)), gone: r.l, joined: r.j)
+            let m = GroupMember(id: id, name: String(r.n!.prefix(40)), gone: r.l, joined: r.j, paypal: GroupMember.paypalName(r.pp))
             if id != me && m.joined == true && i.map({ data.groups![gi].members[$0].joined != true }) ?? true { news.append("\(m.name) joined \(group)") }
             if let i { data.groups![gi].members[i] = m } else { data.groups![gi].members.append(m) }
         }
@@ -279,6 +282,11 @@ extension LocalEngine {
     /// Brings one group up to date: what others did comes in, what you did goes out.
     private func syncGroup(_ id: String, _ news: inout [String], _ changed: inout Bool) async throws {
         guard let server = GroupServer.current else { return }
+        // The groups moved to another server: this phone brings its copy along, and the link stays the same.
+        if let i = data.groups?.firstIndex(where: { $0.id == id }), let s = data.groups![i].share, s.server != server.name {
+            data.groups![i].share!.server = server.name; data.groups![i].share!.rev = nil; data.groups![i].share!.sent = false
+            try commit()
+        }
         for _ in 0..<8 {
             guard let share = data.groups?.first(where: { $0.id == id })?.share, let lock = GroupLock(secret: share.secret) else { return }
             let got = try await server.get(lock.box, rev: share.sent ? share.rev : nil)
@@ -339,7 +347,7 @@ extension LocalEngine {
             guard !n.isEmpty else { throw bad("Enter your name.") }
             guard !g.members.contains(where: { $0.id != g.me && $0.gone != true && $0.name.caseInsensitiveCompare(n) == .orderedSame }) else { throw bad("Someone in the group is already called \(n).") }
             if let m = g.members.firstIndex(where: { $0.id == g.me }) { data.groups![gi].members[m].name = n; data.groups![gi].members[m].joined = true }
-            data.groups![gi].share = GroupShare(secret: GroupLock.newSecret())
+            data.groups![gi].share = GroupShare(secret: GroupLock.newSecret(), server: GroupServer.current?.name)
             do { var n: [String] = [], c = false; try await syncGroup(id, &n, &c) } catch {
                 if let i = data.groups?.firstIndex(where: { $0.id == id }) { data.groups![i].share = nil; try commit() }     // no link that goes nowhere
                 throw error
@@ -368,13 +376,38 @@ extension LocalEngine {
         if let s = GroupLock.secret(in: text), let g = data.groups?.first(where: { $0.share?.secret == s && $0.gone != true }) { return ["name": g.name, "group": g.id, "people": [J]()] }
         let (_, _, all) = try await fetch(text)
         let people = all.filter { $0.value.k == "m" && $0.value.l != true && $0.value.usable(all) }.sorted { ($0.value.n!, $0.key) < ($1.value.n!, $1.key) }
-        return ["name": all["name"]?.n ?? "Group", "group": NSNull(), "people": people.map { ["id": $0.key, "name": $0.value.n!, "joined": $0.value.j ?? false] as J }]
+        let before = known(in: all).map { data.groups![$0].me }        // you had it on this iPhone: the same person again
+        return ["name": all["name"]?.n ?? "Group", "group": NSNull(), "me": before.flatMap { me in people.contains { $0.key == me } ? me : nil } ?? NSNull(), "people": people.map { ["id": $0.key, "name": $0.value.n!, "joined": $0.value.j ?? false] as J }]
     }
 
-    /// Joins the group behind a link, as one of the people in it or as someone new.
+    /// A group you deleted, or whose link was turned off, that a new link leads back to.
+    private func known(in all: [String: ShareRecord]) -> Int? {
+        data.groups?.lastIndex { ($0.gone == true || $0.share == nil) && all[$0.me]?.k == "m" }
+    }
+
+    /// Joins the group behind a link, as one of the people in it or as someone new. A group that's still on this iPhone
+    /// from before goes on where it was, so your part of its bills doesn't count twice.
     func joinGroup(_ text: String, member: String?, name: String) async throws -> String {
         let (secret, rev, all) = try await fetch(text)
         if let g = data.groups?.first(where: { $0.share?.secret == secret && $0.gone != true }) { return g.id }
+        if let i = known(in: all), case let me = data.groups![i].me, member == me || member == nil && (all[me]?.l == true || all[me]?.x == true) {
+            let new = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+            if member == nil && all.contains(where: { $0.key != me && $0.value.k == "m" && $0.value.l != true && $0.value.n?.caseInsensitiveCompare(new) == .orderedSame }) {
+                throw bad("Someone in the group is already called \(new). If that's you, choose it from the list.")
+            }
+            var now = all
+            if all[me]?.x == true { now[me] = nil } else { now[me]?.l = nil }
+            data.groups![i].gone = nil
+            data.groups![i].share = GroupShare(secret: secret, base: all, rev: rev, sent: true, server: GroupServer.current?.name)
+            var known: [String] = []
+            _ = take(i, now, &known)
+            if let m = data.groups![i].members.firstIndex(where: { $0.id == me }) { data.groups![i].members[m].joined = true; data.groups![i].members[m].gone = nil; if member == nil && !new.isEmpty { data.groups![i].members[m].name = new } }
+            try commit()
+            let id = data.groups![i].id
+            var n: [String] = [], c = false
+            try? await syncGroup(id, &n, &c)
+            return id
+        }
         var g = SplitGroup(id: UUID().uuidString.lowercased(), name: "Group", me: "", members: [], createdAt: Day.nowStamp())
         if let member, all[member]?.k == "m" { g.me = member } else {
             let n = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
@@ -385,7 +418,7 @@ extension LocalEngine {
         data.groups = (data.groups ?? []) + [g]
         let gi = data.groups!.count - 1
         var known: [String] = []
-        data.groups![gi].share = GroupShare(secret: secret, base: all, rev: rev, sent: true)
+        data.groups![gi].share = GroupShare(secret: secret, base: all, rev: rev, sent: true, server: GroupServer.current?.name)
         _ = take(gi, all, &known)
         if let m = data.groups![gi].members.firstIndex(where: { $0.id == g.me }) { data.groups![gi].members[m].joined = true; data.groups![gi].members[m].gone = nil }
         else { data.groups![gi].members.append(GroupMember(id: g.me, name: String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40)), joined: true)) }

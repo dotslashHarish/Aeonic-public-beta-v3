@@ -18,6 +18,24 @@ struct Outlook: Sendable {
     var free: Double { r2(money - billTotal - toSave) }
 }
 
+/// What's in the bank minus the regular bills that still leave it this calendar month. Cash and savings goals stay out of it.
+struct SafeToSpend: Sendable, Equatable {
+    struct Bill: Sendable, Equatable, Identifiable {
+        let name: String, raw: String?, category: String, amount: Double, date: String
+        var late = false            // expected before today and not seen yet
+        var varies = false
+        var id: String { name + date + "\(amount)" }
+    }
+    var bank: Double?               // nil: no bank connected
+    var waiting = 0.0               // payments the bank hasn't booked, where its balance doesn't count them yet
+    var bills: [Bill] = []          // still to be paid this month, the next one first
+    var known = 0                   // regular bills Aeonic knows of, due or not
+    var soon: Bill?                 // the biggest bill in the first days of next month
+    var end: String                 // the last day of this month
+    var billTotal: Double { r2(bills.reduce(0) { $0 + $1.amount }) }
+    var amount: Double? { bank.map { r2($0 - waiting - billTotal) } }
+}
+
 /// Your bank balance on the day you were last paid.
 struct PaydayBalance: Sendable, Equatable {
     let amount: Double, date: String, payday: Bool
@@ -80,8 +98,9 @@ extension LocalEngine {
     }
 
     /// Some banks report a balance that already has unbooked payments taken off.
+    private static func countsPending(_ a: EBAccount) -> Bool { ["XPCD", "ITAV", "CLAV"].contains(a.balanceType ?? "") }
     private var balanceCountsPending: Bool {
-        !data.ebAccounts.isEmpty && data.ebAccounts.allSatisfy { ["XPCD", "ITAV", "CLAV"].contains($0.balanceType ?? "") }
+        !data.ebAccounts.isEmpty && data.ebAccounts.allSatisfy(Self.countsPending)
     }
 
     func outlook(_ today: String = Day.today) -> Outlook {
@@ -116,6 +135,33 @@ extension LocalEngine {
         o.toSave = max(0, r2(o.goal - (summarize(s, e).byCat["savings"] ?? 0)))
         o.usualDay = r2(typicalMonth(today).filter { Spending.isEveryday($0.key) }.values.reduce(0, +) / 30)
         return o
+    }
+
+    /// Counts every bill once: one that's paid has its next date in another month, and one that has left your account but
+    /// isn't booked yet is either off the balance already or among the payments still waiting.
+    func safeToSpend(_ today: String = Day.today) -> SafeToSpend {
+        let end = Day.monthBounds(String(today.prefix(7))).1, balances = data.ebAccounts.compactMap(\.balance)
+        var out = SafeToSpend(bank: balances.isEmpty ? nil : r2(balances.reduce(0, +)), end: end)
+        let counted = Set(data.ebAccounts.filter { Self.countsPending($0) }.map(\.uid))
+        let unbooked = data.transactions.filter { $0.pending && $0.source == "enablebanking" && $0.amount < 0 && $0.date <= today }
+        out.waiting = r2(unbooked.filter { !($0.accountId.map(counted.contains) ?? balanceCountsPending) }.reduce(0) { $0 - $1.amount })
+        var later: [SafeToSpend.Bill] = []
+        for r in regulars(today) where r.state != .ended && r.category != "savings" {
+            out.known += 1
+            func bill(_ d: String, late: Bool = false) -> SafeToSpend.Bill { .init(name: r.name, raw: r.raw, category: r.category, amount: r.amount, date: d, late: late, varies: r.varies) }
+            var due = r.next
+            if r.state == .onItsWay {
+                if !unbooked.contains(where: { $0.date == r.next && abs(-$0.amount - r.amount) <= max(0.02, r.amount * 0.35) }) { out.bills.append(bill(today)) }     // the bank doesn't know of it yet
+                guard r.every.months == nil else { continue }
+                due = r.every.next(after: due, day: Day.day(due))
+            }
+            // Something weekly can come more than once before the month ends.
+            while due <= end { out.bills.append(bill(max(due, today), late: due < today)); due = r.every.next(after: due, day: Day.day(due)) }
+            if due <= Day.add(end, days: 5) { later.append(bill(due)) }
+        }
+        out.bills.sort { $0.date != $1.date ? $0.date < $1.date : $0.amount > $1.amount }
+        out.soon = later.max { $0.amount < $1.amount }
+        return out
     }
 
     /// What your rent usually costs, from the last payments booked as rent.

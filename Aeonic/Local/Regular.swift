@@ -41,6 +41,7 @@ struct Regular {
     enum State: String { case due, late, onItsWay = "on_its_way", ended }
     var id: String
     var name: String
+    var raw: String?            // the bank's text, for the logo
     var category: String
     var amount: Double
     var every: Every
@@ -53,7 +54,7 @@ struct Regular {
     var history: [(date: String, amount: Double)] = []
 
     var json: J {
-        ["id": id, "name": name, "category": category, "amount": amount, "every": every.rawValue, "last": last ?? NSNull(), "next": next, "state": state.rawValue,
+        ["id": id, "name": name, "raw": raw ?? NSNull(), "category": category, "amount": amount, "every": every.rawValue, "last": last ?? NSNull(), "next": next, "state": state.rawValue,
          "monthly": r2(every.perMonth(amount)), "varies": varies, "guessed": guessed, "own": own, "history": history.map { ["date": $0.date, "amount": $0.amount] as J }]
     }
 }
@@ -81,7 +82,7 @@ enum BankDay {
 
 extension LocalEngine {
     private static let contracts: Set<String> = ["housing", "phone", "subs", "insurance"]
-    private static let daily: Set<String> = ["groceries", "dining", "drugstore", "cashout", "friends", "income", "pending"]
+    private static let daily: Set<String> = ["groceries", "dining", "drugstore", "shopping", "fun", "cashout", "friends", "income", "pending"]
 
     /// Everything you pay again and again, the next one first. Found in your payments, with what you changed or added.
     func regulars(_ today: String = Day.today) -> [Regular] {
@@ -144,7 +145,7 @@ extension LocalEngine {
                 let recent = run.suffix(6).map { Day.day($0.date) }, count = Dictionary(recent.map { ($0, 1) }, uniquingKeysWith: +)
                 let day = count.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }[0].key
                 let amount = same || !["housing", "phone"].contains(cat) ? latest : run.suffix(3).reduce(0) { $0 - $1.paid } / Double(min(3, run.count))
-                var r = Regular(id: id, name: store, category: cat, amount: r2(amount), every: e, last: last.date, next: "", varies: !same,
+                var r = Regular(id: id, name: store, raw: last.rawName, category: cat, amount: r2(amount), every: e, last: last.date, next: "", varies: !same,
                                 history: run.suffix(12).reversed().map { ($0.date, r2(-$0.paid)) })
                 let planned = e.next(after: last.date, day: day)
                 r.next = sub || run.contains { BankDay.closed($0.date) } ? planned : BankDay.onOrAfter(planned)
@@ -154,7 +155,7 @@ extension LocalEngine {
         // A subscription you've only just started. Apple and Google sell single things too, so those need a second one.
         if sub && !exact && ts.count == 1 && !["Apple", "Google"].contains(store) {
             let e: Every = (store == "Amazon Prime" && latest >= 40) || (store == "Disney+" && latest >= 60) ? .year : .month
-            return settled(Regular(id: id, name: store, category: cat, amount: r2(latest), every: e, last: last.date, next: e.next(after: last.date, day: Day.day(last.date)),
+            return settled(Regular(id: id, name: store, raw: last.rawName, category: cat, amount: r2(latest), every: e, last: last.date, next: e.next(after: last.date, day: Day.day(last.date)),
                                    guessed: true, history: [(last.date, r2(latest))]), today)
         }
         return nil
@@ -252,7 +253,7 @@ extension LocalEngine {
     /// The ones you still pay, for everything that counts with them. Savings are planned separately.
     func recurring(_ today: String = Day.today) -> [J] {
         regulars(today).filter { $0.state != .ended && $0.category != "savings" }
-            .map { ["merchant": $0.name, "monthly": r2($0.every.perMonth($0.amount)), "category": $0.category, "last": $0.last ?? $0.next, "amount": $0.amount, "every": $0.every.rawValue, "next": $0.next] as J }
+            .map { ["merchant": $0.name, "raw": $0.raw ?? NSNull(), "monthly": r2($0.every.perMonth($0.amount)), "category": $0.category, "last": $0.last ?? $0.next, "amount": $0.amount, "every": $0.every.rawValue, "next": $0.next] as J }
             .sorted { ($0["monthly"] as! Double) > ($1["monthly"] as! Double) }
     }
 }

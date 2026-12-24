@@ -215,6 +215,30 @@ enum CSVImport {
 }
 
 extension LocalEngine {
+    /// Rows your bank connection already brought in: the same amount within 3 days, and the same store or a word in common.
+    /// The file words a payment differently than the connection does, so the text alone can't tell. Each payment counts once.
+    private func alreadySynced(_ rows: [CSVImport.Row]) -> Set<Int> {
+        var bank: [Int: [StoredTx]] = [:]
+        for t in data.transactions where t.source == "enablebanking" { bank[Int((t.amount * 100).rounded()), default: []].append(t) }
+        guard !bank.isEmpty else { return [] }
+        let filler: Set<String> = ["sepa", "karte", "kartenzahlung", "abrechnung", "lastschrift", "lastschrifteinzug", "gutschrift", "ueberweisung", "überweisung", "visa", "debit", "mastercard", "gmbh", "folgenr", "verfalld", "germany", "deutschland"]
+        func words(_ s: String) -> Set<String> {
+            Set(s.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count > 3 }).subtracting(filler)
+        }
+        var out = Set<Int>()
+        for near in [0, 3] {        // the same day first, so two payments of the same amount find the right one
+            for (i, r) in rows.enumerated() where r.id == nil && !out.contains(i) {
+                let cents = Int((r.amount * 100).rounded()), day = Day.purchase(r.raw, booked: r.date)
+                guard let list = bank[cents] else { continue }
+                let name = Categorize.identify(r.raw, r.amount, hint: Categorize.looksLikeStore(r.payee) ? r.payee : nil).0, mine = words(r.raw)
+                if let k = list.firstIndex(where: { abs(Day.between($0.date, day)) <= near && ($0.merchant == name || !words($0.rawName).isDisjoint(with: mine)) }) {
+                    bank[cents]!.remove(at: k); out.insert(i)
+                }
+            }
+        }
+        return out
+    }
+
     /// Import a CSV file. Past ATM withdrawals don't change the cash you counted.
     func importCSV(_ file: Data) throws -> J {
         let rows = try CSVImport.read(file)
@@ -229,7 +253,9 @@ extension LocalEngine {
         var seen: [String: Int] = [:]
         let wallet = data.settings.cashBaseline != nil ? walletBalance() : nil
         var added = 0, skipped = 0
-        for r in rows {
+        let synced = alreadySynced(rows)
+        for (i, r) in rows.enumerated() {
+            if synced.contains(i) { skipped += 1; continue }
             let day = Day.purchase(r.raw, booked: r.date), key = dedupeKey(day, r.amount, r.raw)
             if let old = r.before, !known.contains(key), known.contains(dedupeKey(Day.purchase(old, booked: r.date), r.amount, old)) { skipped += 1; continue }
             seen[key, default: 0] += 1         // two coffees at the same price on one day are two payments

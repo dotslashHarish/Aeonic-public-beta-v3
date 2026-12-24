@@ -27,7 +27,7 @@ struct StorePicker: View {
             group("Your stores", shown.filter(\.yours))
             group("Other stores", shown.filter { !$0.yours })
         }
-        .searchable(text: $search, prompt: "Search or type a store")
+        .spokenSearch(text: $search, prompt: "Search or type a store")
         .navigationTitle("Store")
         .screenBackground()
         .task { stores = (try? await model.api.get("api/store_names")) ?? [] }

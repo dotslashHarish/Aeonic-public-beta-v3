@@ -22,6 +22,8 @@ struct CashView: View {
                 actions.appear(1)
                 if let c = cash, c.unlogged30d >= 5 { unloggedHint(c.unlogged30d).appear(2) }
                 historyCard.appear(3)
+                Text("Quicker: say “Log cash in Aeonic” to Siri, long-press the Aeonic icon, or put it on the Action Button (iPhone Settings → Action Button → Shortcut → Aeonic → Log cash).")
+                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
         }
@@ -238,8 +240,8 @@ struct CashInSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                BigAmount(amount: amount, caption: "Cash received")
-                TextField("From? e.g. friend paid me back", text: $note).focused($focused).submitLabel(.done)
+                BigAmount(amount: amount, caption: "Cash received").saysAmount($amount)
+                TextField("From? e.g. friend paid me back", text: $note).focused($focused).submitLabel(.done).dictates($note)
                     .padding(12).background(Theme.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Text("Goes into your wallet. It doesn't change your spending budget.")
                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
@@ -275,7 +277,7 @@ struct CountCashSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 20) {
-                BigAmount(amount: amount, caption: "I have")
+                BigAmount(amount: amount, caption: "I have").saysAmount($amount)
                 Text("Aeonic thinks you have \(Money.format(current)). Count your notes and coins and enter the real amount: the wallet matches it from now on.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let v = value, abs(v - current) >= 0.01 {

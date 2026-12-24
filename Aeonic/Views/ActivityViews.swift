@@ -27,7 +27,7 @@ struct TransactionsView: View {
                 }
             }
         }
-        .searchable(text: $search, prompt: "Search stores")
+        .spokenSearch(text: $search, prompt: "Search stores")
         .navigationTitle(merchant ?? "Transactions")
         .screenBackground()
         .toolbar {
@@ -99,11 +99,12 @@ struct AddTransactionView: View {
     var body: some View {
         NavigationStack {
             AppForm {
-                TextField("Store or description", text: $desc)
+                TextField("Store or description", text: $desc).dictates($desc)
                 TextField("Amount (€)", text: $amount)
                     #if os(iOS)
                     .keyboardType(.decimalPad)
                     #endif
+                    .dictatesAmount($amount)
                 DatePicker("Date", selection: $date, displayedComponents: .date)
                 Picker("Paid with", selection: $cash) { Text("Cash").tag(true); Text("Card / other").tag(false) }
                 Picker("Type", selection: $moneyIn) { Text("Money out").tag(false); Text("Money in").tag(true) }

@@ -105,7 +105,7 @@ struct RegularView: View {
 
     private func row(_ p: RegularPayment) -> some View {
         HStack(spacing: 12) {
-            StoreMark(store: p.name, category: p.category, size: 40)
+            StoreMark(store: p.name, raw: p.raw, category: p.category, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).font(.body.weight(.medium)).lineLimit(type.isAccessibilitySize ? 2 : 1)
                 Text("\(p.varies ? "About " : "")\(Money.format(p.amount)) \((Every(rawValue: p.every)?.label ?? "").lowercased())").font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(type.isAccessibilitySize ? 3 : 1).minimumScaleFactor(0.8)

@@ -59,7 +59,7 @@ enum CloudAI {
         case .chatgpt: "https://api.openai.com/v1/"
         default: "https://generativelanguage.googleapis.com/v1beta/"
         }
-        guard let url = URL(string: base + path) else { throw APIError(message: "That model name doesn't work. Choose another in Settings.") }
+        guard let url = URL(string: base + path) else { throw APIError(message: "That model name doesn't work. Choose another in Ask Aeonic's settings.") }
         var r = URLRequest(url: url)
         switch p {
         case .claude: r.setValue(key, forHTTPHeaderField: "x-api-key"); r.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
@@ -92,12 +92,12 @@ enum CloudAI {
     /// The company's error in words you can act on.
     static func problem(_ p: AIProvider, _ code: Int, _ e: J) -> String {
         let said = e["message"] as? String ?? "", all = (said + " \(e["code"] ?? "") \(e["type"] ?? "") \(e["details"] ?? "")").lowercased()
-        if code == 401 || all.contains("api_key_invalid") { return "\(p.company) didn't accept your key. Check it in Settings → Ask Aeonic." }
+        if code == 401 || all.contains("api_key_invalid") { return "\(p.company) didn't accept your key. Check it with the gear in Ask Aeonic." }
         if code == 402 || all.contains("insufficient_quota") || all.contains("credit balance") || all.contains("billing") {
             return "Your \(p.company) API account has no credit left. Add some on their website, or switch to Apple's model."
         }
         if code == 429 { return "\(p.company)'s limit for your key is reached for now. Wait a little and try again." }
-        if code == 404 { return "\(p.company) doesn't offer that model for your key. Choose another in Settings → Ask Aeonic." }
+        if code == 404 { return "\(p.company) doesn't offer that model for your key. Choose another with the gear in Ask Aeonic." }
         if code >= 500 { return "\(p.name) is busy or down right now. Try again in a moment." }
         return "\(p.name) couldn't answer" + (said.isEmpty ? " (error \(code))." : ": \(said.prefix(160))")
     }

@@ -112,6 +112,7 @@ struct AskRow: Identifiable, Sendable {
     var amount: Double
     var store: String?
     var category: String
+    var raw: String?                // the bank's text, for the logo
 }
 
 struct AskTip: Identifiable, Sendable { let id = UUID(); var title: String; var detail: String }
@@ -161,7 +162,7 @@ extension LocalEngine {
         /// Rent and insurance aren't things you go shopping for.
         func bought(_ x: AskPeriod) -> [Tx] { rows(x).filter { p.store != nil || !cats.isEmpty || !["housing", "insurance", "uni"].contains($0.category) } }
         func sum(_ x: AskPeriod) -> Double { r2(rows(x).reduce(0) { $0 - $1.amount }) }
-        func row(_ t: Tx) -> AskRow { AskRow(title: t.merchant, detail: askDay(t.date), amount: -t.amount, store: t.merchant, category: t.category) }
+        func row(_ t: Tx) -> AskRow { AskRow(title: t.merchant, detail: askDay(t.date), amount: -t.amount, store: t.merchant, category: t.category, raw: t.rawName) }
         func times(_ n: Int) -> String { n == 1 ? "1 purchase" : "\(n) purchases" }
 
         switch p.kind {
@@ -208,7 +209,7 @@ extension LocalEngine {
                 .filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(5)
             guard let top = by.first else { return AskAnswer(text: join("No purchases", place, period.name) + ".") }
             var a = AskAnswer(text: join("You spent the most", label.map { "on \($0)" } ?? "", "at \(top.0)", period.name) + ": \(eur(top.1)).")
-            a.rows = by.map { AskRow(title: $0.0, detail: times($0.2.filter { $0.amount < 0 }.count), amount: $0.1, store: $0.0, category: $0.2[0].category) }
+            a.rows = by.map { AskRow(title: $0.0, detail: times($0.2.filter { $0.amount < 0 }.count), amount: $0.1, store: $0.0, category: $0.2[0].category, raw: $0.2[0].rawName) }
             return a
 
         case .categories:
@@ -314,7 +315,7 @@ extension LocalEngine {
             let total = eur(list.reduce(0) { $0 + ($1["monthly"] as? Double ?? 0) })
             var a = AskAnswer(text: "Your \(subs ? "subscriptions" : "regular payments") come to about \(total) a month.")
             let how = ["week": "every week", "two_weeks": "every 2 weeks", "month": "every month", "quarter": "every 3 months", "half_year": "every 6 months", "year": "every year"]
-            a.rows = list.sorted { ($0["next"] as? String ?? "") < ($1["next"] as? String ?? "") }.prefix(8).map { AskRow(title: $0["merchant"] as? String ?? "", detail: "\(how[$0["every"] as? String ?? ""] ?? ""), next on \(Day.said($0["next"] as? String ?? ""))", amount: $0["amount"] as? Double ?? 0, store: $0["merchant"] as? String, category: $0["category"] as? String ?? "other") }
+            a.rows = list.sorted { ($0["next"] as? String ?? "") < ($1["next"] as? String ?? "") }.prefix(8).map { AskRow(title: $0["merchant"] as? String ?? "", detail: "\(how[$0["every"] as? String ?? ""] ?? ""), next on \(Day.said($0["next"] as? String ?? ""))", amount: $0["amount"] as? Double ?? 0, store: $0["merchant"] as? String, category: $0["category"] as? String ?? "other", raw: $0["raw"] as? String) }
             return a
 
         case .tips:

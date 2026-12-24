@@ -124,9 +124,10 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 extension View {
-    /// Every screen sits on the app's background (lists and forms included).
-    func screenBackground() -> some View {
-        self.scrollContentBackground(.hidden).background(Theme.bg.ignoresSafeArea())
+    /// Every screen sits on the app's background (lists and forms included), and its last row scrolls clear of the floating
+    /// tab bar. The room is on top of the safe area, so it also fits where there's no tab bar.
+    func screenBackground(room: CGFloat = 24) -> some View {
+        self.scrollContentBackground(.hidden).safeAreaPadding(.bottom, room).background(Theme.bg.ignoresSafeArea())
     }
 }
 
@@ -256,7 +257,7 @@ struct AmountRow: View {
         HStack {
             Text(title).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
             TextField(placeholder, text: $text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit()
-                .focused($focused).frame(maxWidth: .infinity)
+                .focused($focused).dictatesAmount($text).frame(maxWidth: .infinity)
         }
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
@@ -450,26 +451,35 @@ struct AppearEffect: ViewModifier {
 /// A Done button that sits just above the keyboard while it's open, on any screen or sheet.
 struct KeyboardDoneButton: ViewModifier {
     @State private var keyboard: CGFloat = 0
+    @FocusedValue(\.typedAmount) private var amount
+    /// A message from the microphone closes the keyboard; the button stays until it's done, with the amount it was for.
+    @ObservedObject private var dictation = Dictation.shared
+    @State private var mic = UUID()
+    @State private var kept: Binding<String>?
+    private var busy: Bool { dictation.field == mic || dictation.problem?.field == mic }
 
     func body(content: Content) -> some View {
         content
             // Takes its own strip above the keyboard, so it never covers the field you're typing in.
             .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-                if keyboard > 0 {
-                    Button {
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    } label: {
-                        Text("Done").fontWeight(.semibold).foregroundStyle(Theme.onAccent).padding(.horizontal, 6)
+                if keyboard > 0 || busy {
+                    HStack(spacing: 10) {
+                        if let amount = busy ? kept : amount { MicButton(text: amount, kind: .amount, fixed: mic, onTap: { kept = amount }).padding(4).glassEffect(.regular.interactive(), in: Circle()) }
+                        Button {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        } label: {
+                            Text("Done").fontWeight(.semibold).foregroundStyle(Theme.onAccent).padding(.horizontal, 6)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .tint(Theme.accent)
+                        .accessibilityLabel("Close keyboard")
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(Theme.accent)
                     .padding(.trailing, 14)
                     .padding(.vertical, 8)       // the screen already makes room for the keyboard, so this sits right above it
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
-                    .accessibilityLabel("Close keyboard")
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: keyboard > 0)
+            .animation(.easeOut(duration: 0.2), value: keyboard > 0 || busy)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
                 guard let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
                 let screen = (n.object as? UIScreen)?.bounds.height ?? end.maxY   // the keyboard always ends at the screen bottom
